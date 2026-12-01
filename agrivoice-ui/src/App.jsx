@@ -1,847 +1,644 @@
-import React, { useState, useEffect } from 'react';
-import {
-  Mic, MicOff, Send, Plus, Cpu, Wifi, WifiOff, Thermometer, Sun,
-  Droplets, RefreshCw, CheckCircle2, Layers, Sprout, Terminal,
-  Server, Trash2, Lock, User, LogOut, ShieldCheck, Power, AlertCircle,
-  Activity, FlaskConical, CheckSquare, Square
-} from 'lucide-react';
+import React, { useEffect, useState } from "react";
+import VisionZonePanel from "./components/VisionZonePanel";
+import BlockCodingIDE from "./components/BlockCodingIDE";
 
-const API_BASE = 'http://127.0.0.1:8000';
+const API_BASE = "http://127.0.0.1:8000";
 
 export default function App() {
-  const [currentUser, setCurrentUser] = useState(() => {
-    try {
-      const saved = localStorage.getItem('agrivoice_user');
-      return saved ? JSON.parse(saved) : null;
-    } catch {
-      return null;
-    }
-  });
-  const [authMode, setAuthMode] = useState('login');
-  const [authForm, setAuthForm] = useState({ username: '', password: '', full_name: '' });
-  const [authError, setAuthError] = useState('');
-  const [authLoading, setAuthLoading] = useState(false);
+  const [activeTab, setActiveTab] = useState("dashboard"); // "dashboard" | "vision" | "blocks"
 
-  const [greenhouses, setGreenhouses] = useState([]);
-  const [selectedId, setSelectedId] = useState(null);
-  const [loadingFleet, setLoadingFleet] = useState(false);
-  const [aiLoading, setAiLoading] = useState(false);
-
-  // Real-time Sensor & Equipment Diagnostics
-  const [hwStatus, setHwStatus] = useState({
-    online: false,
-    message: 'Scanning Modbus TCP network...',
-    sensor_diagnostics: [
-      { key: 'Temperature', name: 'DS18B20 Temp Probe', pin: 'X0 (GPIO 4)', working: false, value: null, unit: '°C' },
-      { key: 'Light', name: 'LDR Light Sensor', pin: 'AI0 (GPIO 34)', working: false, value: null, unit: 'Lux' },
-      { key: 'Soil Moisture', name: 'Soil Moisture Probe', pin: 'AI1 (GPIO 35)', working: false, value: null, unit: '%' }
-    ],
-    equipment_diagnostics: [
-      { key: 'fan', name: 'Cooling Fan (Relay Y0)', pin: 'GPIO 26', working: false, active: false },
-      { key: 'pump', name: 'Water Pump (Relay Y1)', pin: 'GPIO 33', working: false, active: false },
-      { key: 'fert', name: 'Fertilizer Dosing Pump (Relay Y2)', pin: 'GPIO 32', working: false, active: false },
-      { key: 'shade', name: 'Shade Net Servo (HReg Y3)', pin: 'GPIO 27', working: false, active: false }
-    ]
+  // Live PLC & Sensor Telemetry State
+  const [plcOnline, setPlcOnline] = useState(false);
+  const [telemetry, setTelemetry] = useState({
+    temperature: 27.8,
+    humidity: 66,
+    light_lux: 42500,
+    water_level: 78,
+    growth_day: 24,
   });
 
-  // Live Telemetry History for Real-Time Graph (Last 20 polls)
-  const [telemetryHistory, setTelemetryHistory] = useState([]);
+  // 4-Channel Opto-Isolated Relay & Shade Servo State
+  const [relays, setRelays] = useState({
+    Y0_FAN: false,
+    Y1_WATER: true,
+    Y2_FERT: false,
+    Y3_LIGHT: false,
+  });
+  const [servoAngle, setServoAngle] = useState(0);
 
-  // Add Greenhouse Modal (Includes Plant Count!)
-  const [showAddModal, setShowAddModal] = useState(false);
-  const [newGh, setNewGh] = useState({
-    name: '',
-    location: '',
-    plc_ip: '192.168.1.101',
-    slave_id: '0x01',
-    crop: 'Bell Pepper',
-    country: 'Sri Lanka',
-    growth_day: 1,
-    plant_count: 150
+  // Camera Vision Summary + Dual-Mode Scheduler State
+  const [visionSummary, setVisionSummary] = useState({
+    scanMode: "SCHEDULED",
+    lastScanTime: "Not scanned yet",
+    activeZones: 0,
+    alertsCount: 0,
+    latestDiagnosis: null,
   });
 
-  // Block Builder & Voice
-  const [commandInput, setCommandInput] = useState('');
-  const [isListening, setIsListening] = useState(false);
-  const [blockSensor, setBlockSensor] = useState('Temperature');
-  const [blockOperator, setBlockOperator] = useState('>');
-  const [blockThreshold, setBlockThreshold] = useState(28);
-  const [blockDevice, setBlockDevice] = useState('Cooling fan');
-  const [blockAction, setBlockAction] = useState('ON');
+  // SDN & VoiceFlow State
+  const [qosMode, setQosMode] = useState("MODBUS_PRIORITY");
+  const [voiceCommand, setVoiceCommand] = useState("");
+  const [voiceStatus, setVoiceStatus] = useState("VoiceFlow Ready (Sinhala / English)");
+  const [fertRecommendation, setFertRecommendation] = useState(
+    "Vegetative Stage: Standard EC (1.4 mS/cm) Albert's Solution - 4 min dosing"
+  );
+  const [activityLogs, setActivityLogs] = useState([
+    "System initialized · 6-Tower Grow Tower layout active",
+    "SDN QoS active: Modbus TCP (:502) prioritized over 6-camera traffic",
+  ]);
 
-  const [packetsSent, setPacketsSent] = useState(0);
-  const [packetLogs, setPacketLogs] = useState([]);
-
-  const addLog = (msg) => {
-    const ts = new Date().toTimeString().split(' ')[0];
-    setPacketLogs(prev => [`[${ts}] ${msg}`, ...prev.slice(0, 11)]);
-    setPacketsSent(p => p + 1);
+  const appendLog = (msg) => {
+    const time = new Date().toLocaleTimeString();
+    setActivityLogs((prev) => [`[${time}] ${msg}`, ...prev.slice(0, 19)]);
   };
 
-  const loadUserGreenhouses = async (username) => {
-    setLoadingFleet(true);
-    try {
-      const res = await fetch(`${API_BASE}/api/greenhouses/${username}`);
-      const data = await res.json();
-      setGreenhouses(Array.isArray(data) ? data : []);
-      if (Array.isArray(data) && data.length > 0 && !selectedId) {
-        setSelectedId(data[0].id);
-      }
-    } catch {
-      addLog('ERROR -> Cannot connect to FastAPI Backend (127.0.0.1:8000)');
-    } finally {
-      setLoadingFleet(false);
-    }
-  };
-
+  // Poll Backend PLC Status + 6-Tower Vision Summary every 5s
   useEffect(() => {
-    if (currentUser?.username) loadUserGreenhouses(currentUser.username);
-  }, [currentUser]);
+    const syncSystem = async () => {
+      try {
+        const [plcRes, visRes, modeRes] = await Promise.allSettled([
+          fetch(`${API_BASE}/api/v1/plc/status`),
+          fetch(`${API_BASE}/api/v1/vision/zones`),
+          fetch(`${API_BASE}/api/v1/vision/mode`),
+        ]);
 
-  const activeGh = greenhouses.find(g => g.id === selectedId) || greenhouses[0] || null;
+        if (plcRes.status === "fulfilled" && plcRes.value.ok) {
+          const data = await plcRes.value.json();
+          setPlcOnline(Boolean(data.online));
+          setTelemetry((prev) => ({
+            ...prev,
+            temperature: data.temperature ?? prev.temperature,
+            light_lux: data.light_lux ?? prev.light_lux,
+            water_level: data.water_level ?? prev.water_level,
+          }));
+          if (data.relays) setRelays(data.relays);
+          if (typeof data.servo_angle === "number") setServoAngle(data.servo_angle);
+        } else {
+          setPlcOnline(false);
+        }
 
-  // Poll Real Hardware & Record Graph Points
-  const pollRealHardware = async (ghId) => {
-    if (!ghId) return;
-    try {
-      const res = await fetch(`${API_BASE}/api/hardware/live/${ghId}`);
-      const data = await res.json();
-      setHwStatus(data);
+        let modeVal = visionSummary.scanMode;
+        let lastScan = visionSummary.lastScanTime;
+        if (modeRes.status === "fulfilled" && modeRes.value.ok) {
+          const mData = await modeRes.value.json();
+          modeVal = mData.mode || modeVal;
+          lastScan = mData.last_scan_time || lastScan;
+        }
 
-      const ts = new Date().toTimeString().split(' ')[0].slice(0, 5);
-      const tVal = data.sensor_diagnostics?.find(s => s.key === 'Temperature')?.value ?? null;
-      const lVal = data.sensor_diagnostics?.find(s => s.key === 'Light')?.value ?? null;
-      const sVal = data.sensor_diagnostics?.find(s => s.key === 'Soil Moisture')?.value ?? null;
+        if (visRes.status === "fulfilled" && visRes.value.ok) {
+          const vData = await visRes.value.json();
+          const zoneEntries = Object.values(vData.zones || {});
+          const analyzed = zoneEntries.filter((z) => z.diagnosis);
+          const alerts = analyzed.filter((z) => z.diagnosis && !z.diagnosis.is_healthy);
+          const latest = analyzed.length > 0 ? analyzed[analyzed.length - 1] : null;
 
-      if (data.online && (tVal !== null || lVal !== null || sVal !== null)) {
-        setTelemetryHistory(prev => [...prev.slice(-19), { time: ts, temp: tVal, light: lVal, soil: sVal }]);
-        addLog(`LIVE TELEMETRY -> Temp:${tVal ?? '--'}°C | Soil:${sVal ?? '--'}% | Light:${lVal ?? '--'}lx`);
+          if (latest?.diagnosis?.estimated_age_days > 0) {
+            setTelemetry((prev) => ({
+              ...prev,
+              growth_day: latest.diagnosis.estimated_age_days,
+            }));
+          }
+
+          setVisionSummary({
+            scanMode: modeVal,
+            lastScanTime: lastScan,
+            activeZones: analyzed.length,
+            alertsCount: alerts.length,
+            latestDiagnosis: latest,
+          });
+        }
+      } catch {
+        setPlcOnline(false);
       }
-    } catch {
-      setHwStatus(prev => ({ ...prev, online: false, message: 'FastAPI Server unreachable' }));
-    }
-  };
-
-  useEffect(() => {
-    setTelemetryHistory([]);
-    if (!activeGh) return;
-    pollRealHardware(activeGh.id);
-    const interval = setInterval(() => pollRealHardware(activeGh.id), 2500);
-    return () => clearInterval(interval);
-  }, [activeGh?.id]);
-
-  const togglePhysicalRelay = async (device, nextVal) => {
-    if (!activeGh || !hwStatus.online) return;
-    const payload =
-      device === 'fan' ? { fan_on: nextVal } :
-      device === 'pump' ? { pump_on: nextVal } :
-      device === 'fert' ? { fert_on: nextVal } :
-      { shade_closed: nextVal };
-
-    const res = await fetch(`${API_BASE}/api/hardware/manual/${activeGh.id}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    });
-    if (res.ok) {
-      const updated = await res.json();
-      setHwStatus(updated);
-      addLog(`EQUIPMENT SWITCH -> ${device.toUpperCase()} set to ${nextVal ? 'ON/ACTIVE' : 'OFF/IDLE'}`);
-    }
-  };
-
-  const toggleFertilizerApplied = async (applied) => {
-    if (!activeGh) return;
-    const res = await fetch(`${API_BASE}/api/greenhouses/${activeGh.id}/fertilizer-status`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ applied })
-    });
-    if (res.ok) {
-      const updatedGh = await res.json();
-      setGreenhouses(prev => prev.map(g => (g.id === updatedGh.id ? updatedGh : g)));
-      addLog(`FERTILIZER LOG -> Marked as ${applied ? 'APPLIED' : 'PENDING'} for ${updatedGh.name}`);
-    }
-  };
-
-  const handleAuthSubmit = async (e) => {
-    e.preventDefault();
-    setAuthError('');
-    setAuthLoading(true);
-    const endpoint = authMode === 'login' ? '/api/auth/login' : '/api/auth/register';
-    try {
-      const res = await fetch(`${API_BASE}${endpoint}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(authForm)
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || 'Authentication failed');
-      localStorage.setItem('agrivoice_user', JSON.stringify(data));
-      setCurrentUser(data);
-    } catch (err) {
-      setAuthError(err.message);
-    } finally {
-      setAuthLoading(false);
-    }
-  };
-
-  const handleLogout = () => {
-    localStorage.removeItem('agrivoice_user');
-    setCurrentUser(null);
-    setGreenhouses([]);
-    setSelectedId(null);
-  };
-
-  const handleCreateGreenhouse = async (e) => {
-    e.preventDefault();
-    setAiLoading(true);
-    try {
-      const res = await fetch(`${API_BASE}/api/greenhouses`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...newGh,
-          owner_username: currentUser.username,
-          growth_day: Number(newGh.growth_day),
-          plant_count: Number(newGh.plant_count)
-        })
-      });
-      const createdGh = await res.json();
-      setGreenhouses(prev => [...prev, createdGh]);
-      setSelectedId(createdGh.id);
-      setShowAddModal(false);
-      addLog(`PROVISIONED -> ${createdGh.name} (${createdGh.plant_count} plants)`);
-    } finally {
-      setAiLoading(false);
-    }
-  };
-
-  const handleDeleteGreenhouse = async (id, e) => {
-    e.stopPropagation();
-    await fetch(`${API_BASE}/api/greenhouses/${id}`, { method: 'DELETE' });
-    const updated = greenhouses.filter(g => g.id !== id);
-    setGreenhouses(updated);
-    if (selectedId === id) setSelectedId(updated[0]?.id || null);
-  };
-
-  const runAutonomousAI = async (customCrop, customCountry, customDay, customPlants) => {
-    if (!activeGh) return;
-    setAiLoading(true);
-    try {
-      const res = await fetch(`${API_BASE}/api/ai/predict-profile`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          greenhouse_id: activeGh.id,
-          crop: customCrop ?? activeGh.crop,
-          country: customCountry ?? activeGh.country,
-          growth_day: Number(customDay ?? activeGh.growth_day),
-          plant_count: Number(customPlants ?? activeGh.plant_count)
-        })
-      });
-      const updatedGh = await res.json();
-      setGreenhouses(prev => prev.map(g => (g.id === updatedGh.id ? updatedGh : g)));
-      addLog(`AI & A/L AGRI SYNC -> Recalculated climate & NPK fertilizer for ${updatedGh.plant_count} plants`);
-    } finally {
-      setAiLoading(false);
-    }
-  };
-
-  const saveRuleToDb = async (ruleObj) => {
-    if (!activeGh) return;
-    const res = await fetch(`${API_BASE}/api/rules`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ greenhouse_id: activeGh.id, ...ruleObj })
-    });
-    const savedRule = await res.json();
-    setGreenhouses(prev =>
-      prev.map(g => (g.id === activeGh.id ? { ...g, rules: [...(g.rules || []), savedRule] } : g))
-    );
-  };
-
-  const handleNaturalCommand = (text) => {
-    const cmd = text.trim();
-    if (!cmd || !activeGh) return;
-    const lower = cmd.toLowerCase();
-    const numMatch = lower.match(/(\d+(\.\d+)?)/);
-    const numVal = numMatch ? parseFloat(numMatch[1]) : 29.0;
-
-    const isFert = lower.includes('pohora') || lower.includes('fertilizer');
-    const isSoil = lower.includes('soil') || lower.includes('wathura') || lower.includes('moisture') || lower.includes('pump');
-    const isLight = lower.includes('light') || lower.includes('eliya') || lower.includes('sun');
-    const isShade = lower.includes('net') || lower.includes('shade') || lower.includes('dala');
-
-    saveRuleToDb({
-      source: 'Voice/Text Rule',
-      sensor: isSoil ? 'Soil Moisture' : (isLight ? 'Light' : 'Temperature'),
-      operator: lower.includes('adu') || lower.includes('low') || lower.includes('<') ? '<' : '>',
-      threshold: isSoil ? (numVal <= 100 ? numVal : 35) : (isLight ? (numVal > 100 ? numVal : 35000) : numVal),
-      unit: isSoil ? '%' : (isLight ? 'Lux' : '°C'),
-      device: isFert ? 'Fertilizer pump' : (isSoil ? 'Water pump' : (isShade ? 'Shade net' : 'Cooling fan')),
-      action: lower.includes('off') || lower.includes('wahanna') || lower.includes('close')
-        ? (isShade ? 'CLOSE' : 'OFF')
-        : (isShade ? 'OPEN' : 'ON'),
-      qos: 'HIGH'
-    });
-    setCommandInput('');
-  };
-
-  const startVoiceInput = () => {
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRecognition) return;
-    const recognition = new SpeechRecognition();
-    recognition.lang = 'en-US';
-    setIsListening(true);
-    recognition.onresult = (e) => {
-      const transcript = e.results[0][0].transcript;
-      setCommandInput(transcript);
-      handleNaturalCommand(transcript);
-      setIsListening(false);
     };
-    recognition.onerror = () => setIsListening(false);
-    recognition.onend = () => setIsListening(false);
-    recognition.start();
-  };
 
-  const handleDeleteRule = async (ruleId) => {
-    await fetch(`${API_BASE}/api/rules/${ruleId}`, { method: 'DELETE' });
-    setGreenhouses(prev =>
-      prev.map(g => (g.id === activeGh.id ? { ...g, rules: (g.rules || []).filter(r => r.id !== ruleId) } : g))
-    );
-  };
+    syncSystem();
+    const id = setInterval(syncSystem, 5000);
+    return () => clearInterval(id);
+  }, []);
 
-  const handleBlockSensorChange = (sensor) => {
-    setBlockSensor(sensor);
-    if (sensor === 'Soil Moisture') {
-      setBlockOperator('<');
-      setBlockThreshold(30);
-      setBlockDevice('Water pump');
-      setBlockAction('ON');
-    } else if (sensor === 'Light') {
-      setBlockOperator('>');
-      setBlockThreshold(30000);
-      setBlockDevice('Shade net');
-      setBlockAction('CLOSE');
-    } else {
-      setBlockOperator('>');
-      setBlockThreshold(28);
-      setBlockDevice('Cooling fan');
-      setBlockAction('ON');
+  const relayIndexMap = { Y0_FAN: 0, Y1_WATER: 1, Y2_FERT: 2, Y3_LIGHT: 3 };
+
+  const handleToggleRelay = async (key) => {
+    const nextState = !relays[key];
+    setRelays((prev) => ({ ...prev, [key]: nextState }));
+    appendLog(`${key} set to ${nextState ? "ON" : "OFF"}`);
+
+    try {
+      await fetch(`${API_BASE}/api/v1/plc/relay`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ channel: relayIndexMap[key], state: nextState }),
+      });
+    } catch {
+      // Simulated UI toggle when backend is offline
     }
   };
 
-  const handleBlockDeviceChange = (device) => {
-    setBlockDevice(device);
-    setBlockAction(device === 'Shade net' ? 'CLOSE' : 'ON');
+  const handleServoChange = async (angle) => {
+    setServoAngle(angle);
+    appendLog(`Shade Net Servo moved to ${angle}°`);
+    try {
+      await fetch(`${API_BASE}/api/v1/plc/servo`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ angle }),
+      });
+    } catch {
+      // ignore offline
+    }
   };
 
-  // Helper to build SVG polyline points for Real-Time Graph
-  const buildPolyline = (key, maxVal) => {
-    if (telemetryHistory.length < 2) return '';
-    return telemetryHistory
-      .map((pt, idx) => {
-        const val = pt[key];
-        if (val === null || val === undefined) return null;
-        const x = (idx / (telemetryHistory.length - 1)) * 460 + 20;
-        const y = 130 - Math.min(1, Math.max(0, val / maxVal)) * 110;
-        return `${x},${y}`;
-      })
-      .filter(Boolean)
-      .join(' ');
+  const handleCalculateFertigation = async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/ai/fertigation`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          temperature: Number(telemetry.temperature),
+          humidity: Number(telemetry.humidity),
+          light_lux: Number(telemetry.light_lux),
+          water_level: Number(telemetry.water_level),
+          growth_day: Number(telemetry.growth_day),
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setFertRecommendation(data.recommendation);
+        appendLog(`NPK Fertigation calculated for Day ${telemetry.growth_day}`);
+        return;
+      }
+    } catch {
+      // fallback
+    }
+    setFertRecommendation(`Day ${telemetry.growth_day} Albert's Solution schedule updated.`);
   };
 
-  if (!currentUser) {
-    return (
-      <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-4">
-        <div className="w-full max-w-md bg-slate-900 border border-slate-800 rounded-3xl p-8 shadow-2xl">
-          <div className="flex items-center gap-2 text-emerald-400 text-xs font-bold uppercase tracking-wider mb-2">
-            <ShieldCheck className="w-4 h-4" /> Real-World Industrial PLC & A/L Agronomic System
-          </div>
-          <h1 className="text-2xl font-bold bg-gradient-to-r from-emerald-400 to-cyan-400 bg-clip-text text-transparent">
-            AgriVoice Production Login
-          </h1>
-          <div className="flex bg-slate-950 p-1 rounded-xl mt-6 border border-slate-800">
-            <button type="button" onClick={() => setAuthMode('login')} className={`flex-1 py-2 text-xs font-bold rounded-lg ${authMode === 'login' ? 'bg-emerald-600 text-white' : 'text-slate-400'}`}>
-              Owner Login
-            </button>
-            <button type="button" onClick={() => setAuthMode('register')} className={`flex-1 py-2 text-xs font-bold rounded-lg ${authMode === 'register' ? 'bg-emerald-600 text-white' : 'text-slate-400'}`}>
-              Create Account
-            </button>
-          </div>
+  const handleQuickScanAll = async () => {
+    appendLog("Triggered 6-Tower ESP32-CAM scan...");
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/vision/scan-all`, { method: "POST" });
+      if (res.ok) {
+        appendLog("6-Tower vision scan request completed.");
+      }
+    } catch {
+      appendLog("Vision scan request sent (check ESP32-CAM Wi-Fi nodes).");
+    }
+    setActiveTab("vision");
+  };
 
-          <form onSubmit={handleAuthSubmit} className="mt-5 space-y-4">
-            {authMode === 'register' && (
-              <div>
-                <label className="text-xs text-slate-400 block mb-1">Full Name</label>
-                <input type="text" required value={authForm.full_name} onChange={(e) => setAuthForm({ ...authForm, full_name: e.target.value })} className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm" />
-              </div>
-            )}
-            <div>
-              <label className="text-xs text-slate-400 block mb-1">Username</label>
-              <div className="relative">
-                <User className="w-4 h-4 text-slate-500 absolute left-3.5 top-3" />
-                <input type="text" required value={authForm.username} onChange={(e) => setAuthForm({ ...authForm, username: e.target.value })} className="w-full bg-slate-950 border border-slate-700 rounded-xl pl-10 pr-3.5 py-2.5 text-sm" />
-              </div>
-            </div>
-            <div>
-              <label className="text-xs text-slate-400 block mb-1">Password</label>
-              <div className="relative">
-                <Lock className="w-4 h-4 text-slate-500 absolute left-3.5 top-3" />
-                <input type="password" required value={authForm.password} onChange={(e) => setAuthForm({ ...authForm, password: e.target.value })} className="w-full bg-slate-950 border border-slate-700 rounded-xl pl-10 pr-3.5 py-2.5 text-sm" />
-              </div>
-            </div>
-            {authError && <div className="text-xs text-rose-400 bg-rose-950/40 border border-rose-800/50 rounded-xl p-3">{authError}</div>}
-            <button type="submit" disabled={authLoading} className="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-3 rounded-xl">
-              {authLoading ? 'Signing in...' : authMode === 'login' ? 'Sign In' : 'Register & Enter'}
-            </button>
-          </form>
-        </div>
-      </div>
-    );
-  }
+  const processVoiceOrCommand = (rawText) => {
+    const cmd = rawText.trim().toLowerCase();
+    if (!cmd) return;
 
-  const fertPlan = activeGh?.fertilizer_plan;
+    if (cmd.includes("fan") || cmd.includes("පංකා") || cmd.includes("cool")) {
+      const turnOff = cmd.includes("off") || cmd.includes("නවත්ත") || cmd.includes("stop");
+      setRelays((prev) => ({ ...prev, Y0_FAN: !turnOff }));
+      setVoiceStatus(`Executed: Cooling Fan (Y0) ${turnOff ? "OFF" : "ON"}`);
+      appendLog(`VoiceFlow: Cooling Fan (Y0) ${turnOff ? "OFF" : "ON"}`);
+    } else if (cmd.includes("water") || cmd.includes("pump") || cmd.includes("වතුර") || cmd.includes("ජල")) {
+      const turnOff = cmd.includes("off") || cmd.includes("නවත්ත") || cmd.includes("stop");
+      setRelays((prev) => ({ ...prev, Y1_WATER: !turnOff }));
+      setVoiceStatus(`Executed: Water Pump (Y1) ${turnOff ? "OFF" : "ON"}`);
+      appendLog(`VoiceFlow: Water Pump (Y1) ${turnOff ? "OFF" : "ON"}`);
+    } else if (cmd.includes("fert") || cmd.includes("පොහොර") || cmd.includes("albert")) {
+      const turnOff = cmd.includes("off") || cmd.includes("නවත්ත");
+      setRelays((prev) => ({ ...prev, Y2_FERT: !turnOff }));
+      setVoiceStatus(`Executed: Fertilizer Pump (Y2) ${turnOff ? "OFF" : "ON"}`);
+      appendLog(`VoiceFlow: Fertilizer Pump (Y2) ${turnOff ? "OFF" : "ON"}`);
+    } else if (cmd.includes("shade") || cmd.includes("දැල") || cmd.includes("close") || cmd.includes("open")) {
+      const closeShade = cmd.includes("close") || cmd.includes("වහ") || cmd.includes("90");
+      handleServoChange(closeShade ? 90 : 0);
+      setVoiceStatus(`Executed: Shade Net ${closeShade ? "Closed (90°)" : "Opened (0°)"}`);
+    } else if (cmd.includes("block") || cmd.includes("studio") || cmd.includes("කේත")) {
+      setActiveTab("blocks");
+      setVoiceStatus("Opened full-page Block Studio IDE");
+    } else if (cmd.includes("scan") || cmd.includes("cam") || cmd.includes("කැමරා")) {
+      handleQuickScanAll();
+      setVoiceStatus("Scanning 6-Tower AI Vision Cams...");
+    } else {
+      setVoiceStatus(`Command received: "${rawText}"`);
+      appendLog(`VoiceFlow note: "${rawText}"`);
+    }
+    setVoiceCommand("");
+  };
+
+  const handleBrowserMic = () => {
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognition) {
+      setVoiceStatus("Browser speech API unavailable — type a command below.");
+      return;
+    }
+    const rec = new SpeechRecognition();
+    rec.lang = "si-LK";
+    rec.onstart = () => setVoiceStatus("Listening... Speak now");
+    rec.onresult = (e) => {
+      const transcript = e.results[0][0].transcript;
+      processVoiceOrCommand(transcript);
+    };
+    rec.onerror = () => setVoiceStatus("Could not capture voice — type command below.");
+    rec.start();
+  };
+
+  const latestDiag = visionSummary.latestDiagnosis?.diagnosis;
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 font-sans p-4 md:p-6">
-      {/* HEADER */}
-      <header className="max-w-7xl mx-auto flex flex-col md:flex-row md:items-center justify-between gap-4 pb-6 border-b border-slate-800">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <span className="px-2.5 py-1 text-xs font-bold uppercase bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 rounded-full">
-              Real-Time Telemetry + A/L Agri NPK Engine
-            </span>
-            <span className="text-xs text-slate-400">Operator: <strong className="text-slate-200">{currentUser.full_name}</strong></span>
+    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
+      {/* Top Navigation Bar */}
+      <header className="h-[52px] bg-slate-900 border-b border-slate-800 px-5 flex items-center justify-between shrink-0">
+        <div className="flex items-center gap-2.5">
+          <div className="w-8 h-8 rounded-lg bg-emerald-600 flex items-center justify-center font-black text-white text-sm">
+            AV
           </div>
-          <h1 className="text-2xl md:text-3xl font-bold mt-2 bg-gradient-to-r from-emerald-400 via-teal-300 to-cyan-400 bg-clip-text text-transparent">
-            AgriVoice: Smart Greenhouse Network
-          </h1>
+          <div>
+            <div className="text-sm font-bold leading-tight text-white">
+              Agri-SDN VoiceFlow PLC
+            </div>
+            <div className="text-[10px] text-emerald-400">
+              6-Tower Hydroponic · Micro-PLC · AI Vision · Block IDE
+            </div>
+          </div>
         </div>
 
-        <div className="flex items-center gap-3">
-          <button onClick={() => setShowAddModal(true)} className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold px-4 py-2.5 rounded-xl">
-            <Plus className="w-4 h-4" /> Add New Greenhouse
+        {/* Main 3 Tabs */}
+        <nav className="flex items-center gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800 text-xs">
+          <button
+            onClick={() => setActiveTab("dashboard")}
+            className={`px-4 py-1.5 rounded-lg font-semibold transition ${
+              activeTab === "dashboard"
+                ? "bg-emerald-600 text-white shadow"
+                : "text-slate-400 hover:text-white"
+            }`}
+          >
+            Dashboard
           </button>
-          <button onClick={handleLogout} className="flex items-center gap-1.5 bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700 px-3.5 py-2.5 rounded-xl text-xs font-semibold">
-            <LogOut className="w-4 h-4 text-rose-400" /> Logout
+          <button
+            onClick={() => setActiveTab("vision")}
+            className={`px-4 py-1.5 rounded-lg font-semibold transition ${
+              activeTab === "vision"
+                ? "bg-cyan-600 text-white shadow"
+                : "text-slate-400 hover:text-white"
+            }`}
+          >
+            AI Vision Cams (6)
           </button>
+          <button
+            onClick={() => setActiveTab("blocks")}
+            className={`px-4 py-1.5 rounded-lg font-semibold transition ${
+              activeTab === "blocks"
+                ? "bg-sky-500 text-white shadow"
+                : "text-slate-400 hover:text-white"
+            }`}
+          >
+            Block Studio
+          </button>
+        </nav>
+
+        <div className="hidden md:flex items-center gap-2 text-xs">
+          <span
+            className={`w-2 h-2 rounded-full ${
+              plcOnline ? "bg-emerald-400 animate-pulse" : "bg-amber-400"
+            }`}
+          />
+          <span className="text-slate-300">
+            {plcOnline ? "PLC Online (Modbus :502)" : "Standby / Sim Mode"}
+          </span>
         </div>
       </header>
 
-      {!loadingFleet && greenhouses.length === 0 ? (
-        <div className="max-w-xl mx-auto mt-16 bg-slate-900 border border-slate-800 rounded-3xl p-8 text-center">
-          <Sprout className="w-10 h-10 text-emerald-400 mx-auto mb-3" />
-          <h2 className="text-xl font-bold">No Physical Greenhouses Registered</h2>
-          <p className="text-sm text-slate-400 mt-2">Add your greenhouse with your Plant Count (පැළ ගණන) and ESP32 PLC IP address.</p>
-          <button onClick={() => setShowAddModal(true)} className="mt-6 inline-flex items-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-6 py-3 rounded-xl">
-            <Plus className="w-5 h-5" /> Add Your First Greenhouse
-          </button>
-        </div>
-      ) : (
-        <>
-          {/* REGISTERED GREENHOUSE NODES */}
-          <section className="max-w-7xl mx-auto mt-6">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-3 flex items-center gap-2">
-              <Layers className="w-4 h-4 text-emerald-400" /> Registered Greenhouse Nodes ({greenhouses.length})
-            </h2>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {greenhouses.map(gh => {
-                const isSelected = activeGh && gh.id === activeGh.id;
-                return (
-                  <div
-                    key={gh.id}
-                    onClick={() => setSelectedId(gh.id)}
-                    className={`cursor-pointer rounded-2xl p-4 border transition-all relative group ${
-                      isSelected ? 'bg-slate-900 border-emerald-500 ring-1 ring-emerald-500/40' : 'bg-slate-900/40 border-slate-800 hover:border-slate-700'
+      {/* Main Content */}
+      <main className="flex-1 min-h-0">
+        {activeTab === "dashboard" && (
+          <div className="p-6 max-w-7xl mx-auto space-y-6">
+            {/* 4 Live Sensor & Crop Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+                <div className="text-xs text-slate-400">Temperature (X0 · DS18B20)</div>
+                <div className="text-3xl font-black text-amber-300 mt-1">
+                  {telemetry.temperature}°C
+                </div>
+                <div className="text-[11px] text-emerald-400 mt-1">
+                  Reservoir &amp; Greenhouse Probe
+                </div>
+              </div>
+
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+                <div className="text-xs text-slate-400">Light Intensity (AI0 · LDR)</div>
+                <div className="text-3xl font-black text-yellow-300 mt-1">
+                  {Number(telemetry.light_lux).toLocaleString()} lx
+                </div>
+                <div className="text-[11px] text-slate-400 mt-1">
+                  Auto Shade Trigger &gt; 45,000 lx
+                </div>
+              </div>
+
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+                <div className="text-xs text-slate-400">Water / Tank Level (AI1)</div>
+                <div className="text-3xl font-black text-cyan-300 mt-1">
+                  {telemetry.water_level}%
+                </div>
+                <div className="text-[11px] text-emerald-400 mt-1">
+                  Pump Dry-Run Protection Active
+                </div>
+              </div>
+
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+                <div className="text-xs text-slate-400">Grow Tower Crop Age</div>
+                <div className="text-2xl font-black text-emerald-400 mt-1">
+                  Day {telemetry.growth_day} · Lettuce
+                </div>
+                <div className="text-[11px] text-slate-400 mt-1">
+                  6 Towers · {latestDiag ? latestDiag.growth_stage : "Harvest ~Day 35–40"}
+                </div>
+              </div>
+            </div>
+
+            {/* 6-Tower AI Vision & Scheduler Summary Strip */}
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-bold uppercase tracking-wider text-cyan-400">
+                    6-Tower ESP32-CAM Vision Status
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-800 text-slate-200 border border-slate-700">
+                    Mode: {visionSummary.scanMode}
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                      visionSummary.alertsCount > 0
+                        ? "bg-red-500/20 text-red-300 border border-red-500/40"
+                        : "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
                     }`}
                   >
-                    <div className="flex items-start justify-between pr-6">
-                      <div>
-                        <h3 className="font-bold text-slate-100">{gh.name}</h3>
-                        <p className="text-xs text-slate-400 mt-0.5">{gh.location} • PLC: {gh.plc_ip}</p>
-                      </div>
-                      <span className={`text-[10px] px-2 py-0.5 rounded font-bold ${
-                        gh.fertilizer_applied ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'
-                      }`}>
-                        {gh.fertilizer_applied ? 'FERTILIZED ✓' : 'FERTILIZER DUE'}
-                      </span>
-                    </div>
-                    <button onClick={(e) => handleDeleteGreenhouse(gh.id, e)} className="absolute top-3.5 right-3 text-slate-600 hover:text-rose-400 opacity-0 group-hover:opacity-100">
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                    <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
-                      <span className="px-2 py-0.5 rounded bg-slate-800 text-teal-300">🌱 {gh.crop}</span>
-                      <span className="px-2 py-0.5 rounded bg-slate-800 text-emerald-300">🌿 {gh.plant_count} Plants</span>
-                      <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300">Day {gh.growth_day}</span>
-                    </div>
-                  </div>
-                );
-              })}
+                    {visionSummary.alertsCount > 0
+                      ? `${visionSummary.alertsCount} Zone Alert(s)`
+                      : "All Scanned Zones Healthy"}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-300">
+                  {latestDiag ? (
+                    <>
+                      Latest ({visionSummary.latestDiagnosis.zone_id}):{" "}
+                      <strong className="text-amber-300">{latestDiag.disease_or_deficiency}</strong> —{" "}
+                      {latestDiag.treatment_sinhala}
+                    </>
+                  ) : (
+                    <>
+                      Last Scan: <strong>{visionSummary.lastScanTime}</strong> · Open AI Vision Cams
+                      to scan ESP32-CAMs or upload a leaf test photo.
+                    </>
+                  )}
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  onClick={handleQuickScanAll}
+                  className="px-3.5 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-xs font-bold text-white"
+                >
+                  Scan 6 Cams
+                </button>
+                <button
+                  onClick={() => setActiveTab("vision")}
+                  className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200"
+                >
+                  View Grid →
+                </button>
+              </div>
             </div>
-          </section>
 
-          {activeGh && (
-            <main className="max-w-7xl mx-auto mt-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
-              {/* LEFT 7 COLS: REAL-TIME GRAPH + A/L AGRI FERTILIZER + AI & RULES */}
-              <div className="lg:col-span-7 space-y-6">
-                
-                {/* 1. REAL-TIME GREENHOUSE CONDITION GRAPH */}
-                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
-                  <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                    <h2 className="font-bold text-lg flex items-center gap-2">
-                      <Activity className="w-5 h-5 text-emerald-400" /> Live Greenhouse Microclimate Graph
-                    </h2>
-                    <div className="flex items-center gap-3 text-xs">
-                      <span className="flex items-center gap-1 text-amber-400"><span className="w-2.5 h-2.5 rounded-full bg-amber-400" /> Temp (°C)</span>
-                      <span className="flex items-center gap-1 text-cyan-400"><span className="w-2.5 h-2.5 rounded-full bg-cyan-400" /> Soil Moisture (%)</span>
-                      <span className="flex items-center gap-1 text-yellow-300"><span className="w-2.5 h-2.5 rounded-full bg-yellow-300" /> Light (Lux)</span>
-                    </div>
-                  </div>
-
-                  <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
-                    {telemetryHistory.length < 2 ? (
-                      <div className="h-36 flex flex-col items-center justify-center text-xs text-slate-400 text-center">
-                        <span>{hwStatus.online ? 'Collecting live sensor samples for real-time curve...' : `Waiting for ESP32 PLC (${activeGh.plc_ip}) to stream live sensor graph...`}</span>
-                      </div>
-                    ) : (
-                      <svg viewBox="0 0 500 145" className="w-full h-36 overflow-visible">
-                        <line x1="20" y1="20" x2="480" y2="20" stroke="#1e293b" strokeDasharray="3 3" />
-                        <line x1="20" y1="75" x2="480" y2="75" stroke="#1e293b" strokeDasharray="3 3" />
-                        <line x1="20" y1="130" x2="480" y2="130" stroke="#334155" />
-                        <polyline fill="none" stroke="#fbbf24" strokeWidth="2.5" points={buildPolyline('temp', 50)} />
-                        <polyline fill="none" stroke="#22d3ee" strokeWidth="2.5" points={buildPolyline('soil', 100)} />
-                        <polyline fill="none" stroke="#fde047" strokeWidth="2" points={buildPolyline('light', 60000)} />
-                      </svg>
-                    )}
-                  </div>
+            {/* Relays + Shade Servo + VoiceFlow */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+              {/* 4-Channel Relays (Y0-Y3) */}
+              <div className="lg:col-span-2 bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-base font-bold text-white">
+                    Micro-PLC Relays (PCF8574 I2C · Y0–Y3)
+                  </h2>
+                  <span className="text-xs text-slate-400">Synced with 2.4" TFT &amp; LEDs</span>
                 </div>
 
-                {/* 2. SRI LANKA A/L AGRICULTURE NPK FERTILIZER ENGINE */}
-                {fertPlan && (
-                  <div className="bg-slate-900 border border-emerald-500/30 rounded-2xl p-5">
-                    <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800">
-                      <div className="flex items-center gap-2">
-                        <FlaskConical className="w-5 h-5 text-emerald-400" />
-                        <div>
-                          <h2 className="font-bold text-lg">A/L Agriculture NPK Fertilizer Calculator</h2>
-                          <p className="text-xs text-slate-400">{fertPlan.stage}</p>
-                        </div>
-                      </div>
-
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {[
+                    {
+                      key: "Y0_FAN",
+                      title: "Y0 · Cooling Fan",
+                      sub: "Tip Burn, Heat & Humidity Control",
+                    },
+                    {
+                      key: "Y1_WATER",
+                      title: "Y1 · Tower Water Pump",
+                      sub: "Grow Tower Cyclic Irrigation",
+                    },
+                    {
+                      key: "Y2_FERT",
+                      title: "Y2 · Albert's NPK Pump",
+                      sub: "Growth-Stage Fertigation",
+                    },
+                    {
+                      key: "Y3_LIGHT",
+                      title: "Y3 · Aux / Grow Light",
+                      sub: "Spare / Aeration Channel",
+                    },
+                  ].map((r) => {
+                    const isOn = Boolean(relays[r.key]);
+                    return (
                       <button
-                        onClick={() => toggleFertilizerApplied(!activeGh.fertilizer_applied)}
-                        className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold border transition ${
-                          activeGh.fertilizer_applied
-                            ? 'bg-emerald-600/20 text-emerald-300 border-emerald-500'
-                            : 'bg-amber-600/20 text-amber-300 border-amber-500 animate-pulse'
+                        key={r.key}
+                        onClick={() => handleToggleRelay(r.key)}
+                        className={`p-4 rounded-xl border text-left transition flex items-center justify-between ${
+                          isOn
+                            ? "bg-emerald-950/50 border-emerald-500/70"
+                            : "bg-slate-950 border-slate-800 hover:border-slate-700"
                         }`}
                       >
-                        {activeGh.fertilizer_applied ? <CheckSquare className="w-4 h-4" /> : <Square className="w-4 h-4" />}
-                        {activeGh.fertilizer_applied
-                          ? `පොහොර දමා ඇත (${activeGh.last_fertilized_date || 'Today'})`
-                          : 'පොහොර තවම දමා නැත — Mark Applied'}
-                      </button>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 mt-4">
-                      <div className="bg-slate-950 p-3 rounded-xl border border-slate-800">
-                        <div className="text-[11px] text-slate-400">පැළ ගණන (Plants)</div>
-                        <input
-                          type="number"
-                          min="1"
-                          value={activeGh.plant_count}
-                          onChange={(e) => {
-                            const cnt = Number(e.target.value);
-                            setGreenhouses(prev => prev.map(g => g.id === activeGh.id ? { ...g, plant_count: cnt } : g));
-                          }}
-                          onBlur={() => runAutonomousAI(activeGh.crop, activeGh.country, activeGh.growth_day, activeGh.plant_count)}
-                          className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-base font-bold text-emerald-400 mt-1"
-                        />
-                      </div>
-
-                      <div className="bg-slate-950 p-3 rounded-xl border border-slate-800">
-                        <div className="text-[11px] text-slate-400">නිර්දේශිත NPK</div>
-                        <div className="text-xs font-bold text-cyan-300 mt-1.5">{fertPlan.npk_grade}</div>
-                      </div>
-
-                      <div className="bg-slate-950 p-3 rounded-xl border border-slate-800">
-                        <div className="text-[11px] text-slate-400">මුළු පොහොර ප්‍රමාණය</div>
-                        <div className="text-xl font-bold text-amber-400 mt-1">{fertPlan.total_fertilizer_grams} g</div>
-                        <div className="text-[10px] text-slate-500">({fertPlan.grams_per_plant}g / පැළයකට)</div>
-                      </div>
-
-                      <div className="bg-slate-950 p-3 rounded-xl border border-slate-800">
-                        <div className="text-[11px] text-slate-400">දිය කළ යුතු ජලය</div>
-                        <div className="text-xl font-bold text-teal-300 mt-1">{fertPlan.dissolve_water_liters} L</div>
-                        <div className="text-[10px] text-slate-500">සෑම දින {fertPlan.interval_days} කට වරක්</div>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* 3. AUTONOMOUS AGRONOMIC AI ENGINE */}
-                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
-                  <div className="flex items-center justify-between pb-4 border-b border-slate-800">
-                    <div className="flex items-center gap-2">
-                      <Cpu className="w-5 h-5 text-cyan-400" />
-                      <h2 className="font-bold text-lg">Autonomous Agronomic AI Engine</h2>
-                    </div>
-                    <button onClick={() => runAutonomousAI()} disabled={aiLoading} className="flex items-center gap-1.5 text-xs font-semibold bg-cyan-600 hover:bg-cyan-500 px-3 py-1.5 rounded-lg">
-                      <RefreshCw className={`w-3.5 h-3.5 ${aiLoading ? 'animate-spin' : ''}`} />
-                      {aiLoading ? 'Syncing...' : 'Sync AI & Fertilizer'}
-                    </button>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-4">
-                    <div>
-                      <label className="text-xs text-slate-400 block mb-1">Plant Culture</label>
-                      <input type="text" value={activeGh.crop} onChange={(e) => setGreenhouses(prev => prev.map(g => g.id === activeGh.id ? { ...g, crop: e.target.value } : g))} className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm" />
-                    </div>
-                    <div>
-                      <label className="text-xs text-slate-400 block mb-1">Country / Climate</label>
-                      <select value={activeGh.country} onChange={(e) => runAutonomousAI(activeGh.crop, e.target.value, activeGh.growth_day)} className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm">
-                        <option value="Sri Lanka">Sri Lanka</option>
-                        <option value="Japan">Japan</option>
-                        <option value="Netherlands">Netherlands</option>
-                        <option value="Iran">Iran</option>
-                        <option value="Thailand">Thailand</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="text-xs text-slate-400 block mb-1">Growth Day ({activeGh.growth_day})</label>
-                      <input type="range" min="1" max="150" value={activeGh.growth_day} onChange={(e) => setGreenhouses(prev => prev.map(g => g.id === activeGh.id ? { ...g, growth_day: Number(e.target.value) } : g))} onMouseUp={() => runAutonomousAI()} className="w-full accent-emerald-500 mt-2" />
-                    </div>
-                  </div>
-                </div>
-
-                {/* 4. AUTOMATION RULES */}
-                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
-                  <h2 className="font-bold text-lg mb-3">Automation Rules (Voice, Text, or Block Builder)</h2>
-                  <div className="flex gap-2">
-                    <button onClick={startVoiceInput} className={`p-3 rounded-xl border ${isListening ? 'bg-rose-600 border-rose-400 animate-pulse' : 'bg-slate-800 border-slate-700'}`}>
-                      {isListening ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5 text-emerald-400" />}
-                    </button>
-                    <input type="text" value={commandInput} onChange={(e) => setCommandInput(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && handleNaturalCommand(commandInput)} placeholder='e.g., "Soil moisture 30 adu nam water pump danna"' className="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-4 text-sm" />
-                    <button onClick={() => handleNaturalCommand(commandInput)} className="bg-emerald-600 hover:bg-emerald-500 px-4 rounded-xl font-semibold text-sm flex items-center gap-1.5">
-                      <Send className="w-4 h-4" /> Save
-                    </button>
-                  </div>
-
-                  <div className="mt-4 pt-4 border-t border-slate-800 flex flex-wrap items-center gap-2 bg-slate-950 p-3 rounded-xl">
-                    <span className="text-xs font-bold text-emerald-400">WHEN</span>
-                    <select value={blockSensor} onChange={(e) => handleBlockSensorChange(e.target.value)} className="bg-slate-800 text-xs rounded-lg px-2.5 py-1.5">
-                      <option value="Temperature">Temperature</option>
-                      <option value="Light">Light</option>
-                      <option value="Soil Moisture">Soil Moisture</option>
-                    </select>
-                    <select value={blockOperator} onChange={(e) => setBlockOperator(e.target.value)} className="bg-slate-800 text-xs rounded-lg px-2.5 py-1.5">
-                      <option value=">">&gt;</option>
-                      <option value="<">&lt;</option>
-                    </select>
-                    <input type="number" value={blockThreshold} onChange={(e) => setBlockThreshold(e.target.value)} className="w-20 bg-slate-800 text-xs rounded-lg px-2.5 py-1.5" />
-                    <span className="text-xs font-bold text-cyan-400">THEN</span>
-                    <select value={blockDevice} onChange={(e) => handleBlockDeviceChange(e.target.value)} className="bg-slate-800 text-xs rounded-lg px-2.5 py-1.5">
-                      <option value="Cooling fan">Cooling fan</option>
-                      <option value="Water pump">Water pump</option>
-                      <option value="Fertilizer pump">Fertilizer pump</option>
-                      <option value="Shade net">Shade net</option>
-                    </select>
-                    <select value={blockAction} onChange={(e) => setBlockAction(e.target.value)} className="bg-slate-800 text-xs rounded-lg px-2.5 py-1.5">
-                      {blockDevice === 'Shade net' ? (
-                        <>
-                          <option value="CLOSE">CLOSE</option>
-                          <option value="OPEN">OPEN</option>
-                        </>
-                      ) : (
-                        <>
-                          <option value="ON">ON</option>
-                          <option value="OFF">OFF</option>
-                        </>
-                      )}
-                    </select>
-                    <button onClick={() => saveRuleToDb({
-                      source: 'Block Rule',
-                      sensor: blockSensor,
-                      operator: blockOperator,
-                      threshold: Number(blockThreshold),
-                      unit: blockSensor === 'Temperature' ? '°C' : (blockSensor === 'Soil Moisture' ? '%' : 'Lux'),
-                      device: blockDevice,
-                      action: blockAction,
-                      qos: 'HIGH'
-                    })} className="ml-auto bg-teal-600 hover:bg-teal-500 text-xs font-bold px-3 py-1.5 rounded-lg">
-                      + Add Rule
-                    </button>
-                  </div>
-
-                  <div className="mt-4 space-y-2">
-                    {(activeGh.rules || []).map(rule => (
-                      <div key={rule.id} className="flex items-center justify-between bg-slate-950 border border-slate-800 px-3.5 py-2.5 rounded-xl text-xs">
                         <div>
-                          <span className="px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 font-semibold mr-2">{rule.source}</span>
-                          When <strong>{rule.sensor}</strong> {rule.operator} <strong>{rule.threshold}{rule.unit}</strong> → <strong>{rule.device} {rule.action}</strong>
+                          <div className="font-bold text-sm text-white">{r.title}</div>
+                          <div className="text-[11px] text-slate-400 mt-0.5">{r.sub}</div>
                         </div>
-                        <button onClick={() => handleDeleteRule(rule.id)} className="text-slate-500 hover:text-rose-400"><Trash2 className="w-4 h-4" /></button>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              {/* RIGHT 5 COLS: SENSOR & EQUIPMENT HEALTH DIAGNOSTICS */}
-              <div className="lg:col-span-5 space-y-6">
-                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
-                  <div className="flex items-center justify-between mb-3">
-                    <h2 className="font-bold text-lg flex items-center gap-2">
-                      <Server className="w-5 h-5 text-emerald-400" /> Sensor & Equipment Health
-                    </h2>
-                    <span className={`px-2.5 py-1 rounded-full text-xs font-bold flex items-center gap-1.5 ${
-                      hwStatus.online ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/40' : 'bg-rose-500/15 text-rose-400 border border-rose-500/40'
-                    }`}>
-                      {hwStatus.online ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
-                      {hwStatus.online ? 'PLC ONLINE' : 'PLC OFFLINE'}
-                    </span>
-                  </div>
-
-                  {/* SENSORS WORKING / NOT WORKING */}
-                  <div className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">
-                    Sensors Status (වැඩ කරනවාද / නැද්ද)
-                  </div>
-                  <div className="space-y-2 mb-5">
-                    {(hwStatus.sensor_diagnostics || []).map(s => (
-                      <div key={s.key} className="flex items-center justify-between bg-slate-950 border border-slate-800 p-3 rounded-xl">
-                        <div className="flex items-center gap-2.5">
-                          <span className={`w-2.5 h-2.5 rounded-full ${s.working ? 'bg-emerald-400 animate-pulse' : 'bg-rose-500'}`} />
-                          <div>
-                            <div className="text-xs font-bold text-slate-200">{s.name}</div>
-                            <div className="text-[10px] text-slate-500 font-mono">{s.pin}</div>
-                          </div>
-                        </div>
-                        <div className="text-right">
-                          <div className="text-sm font-bold text-emerald-400">
-                            {s.working && s.value !== null ? `${s.value} ${s.unit}` : '--'}
-                          </div>
-                          <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
-                            s.working ? 'bg-emerald-500/15 text-emerald-400' : 'bg-rose-500/15 text-rose-400'
-                          }`}>
-                            {s.working ? 'WORKING ✓' : 'NOT WORKING / UNWIRED'}
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`w-3 h-3 rounded-full ${
+                              isOn ? "bg-emerald-400 shadow-[0_0_10px_#34d399]" : "bg-slate-700"
+                            }`}
+                          />
+                          <span
+                            className={`text-xs font-bold ${
+                              isOn ? "text-emerald-300" : "text-slate-500"
+                            }`}
+                          >
+                            {isOn ? "ON" : "OFF"}
                           </span>
                         </div>
-                      </div>
-                    ))}
-                  </div>
+                      </button>
+                    );
+                  })}
+                </div>
 
-                  {/* EQUIPMENT WORKING / ACTIVE STATUS */}
-                  <div className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">
-                    Equipment & Relays Status (Fan, Pump, Fertilizer, Net)
+                {/* Shade Net Servo Control */}
+                <div className="pt-3 border-t border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="text-sm font-bold text-white">
+                      Shade Net Servo (GPIO 27) — Current: {servoAngle}°
+                    </div>
+                    <div className="text-xs text-slate-400">
+                      Prevents midday bolting &amp; scorching in 6-Tower greenhouse
+                    </div>
                   </div>
-                  <div className="space-y-2.5">
-                    {(hwStatus.equipment_diagnostics || []).map(eq => (
-                      <div key={eq.key} className="flex items-center justify-between bg-slate-950 border border-slate-800 p-3 rounded-xl">
-                        <div>
-                          <div className="text-xs font-bold flex items-center gap-2">
-                            <span className={`w-2 h-2 rounded-full ${eq.working ? 'bg-emerald-400' : 'bg-rose-500'}`} />
-                            {eq.name}
-                          </div>
-                          <div className="text-[10px] text-slate-400 font-mono mt-0.5">
-                            {eq.pin} • {eq.working ? (eq.active ? 'RUNNING (ON)' : 'READY (OFF)') : 'OFFLINE'}
-                          </div>
-                        </div>
-                        <button
-                          disabled={!hwStatus.online}
-                          onClick={() => togglePhysicalRelay(eq.key, !eq.active)}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 disabled:opacity-40 ${
-                            eq.active ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                          }`}
-                        >
-                          <Power className="w-3.5 h-3.5" /> {eq.active ? 'Turn OFF' : 'Turn ON'}
-                        </button>
-                      </div>
+                  <div className="flex items-center gap-2">
+                    {[0, 45, 90].map((deg) => (
+                      <button
+                        key={deg}
+                        onClick={() => handleServoChange(deg)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition ${
+                          servoAngle === deg
+                            ? "bg-amber-600 border-amber-400 text-white"
+                            : "bg-slate-950 border-slate-700 text-slate-300 hover:bg-slate-800"
+                        }`}
+                      >
+                        {deg}° {deg === 0 ? "(Open)" : deg === 90 ? "(Closed)" : "(Half)"}
+                      </button>
                     ))}
                   </div>
                 </div>
+              </div>
 
-                {/* MODBUS LOGS */}
-                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
-                  <div className="flex items-center justify-between mb-2">
-                    <h2 className="font-bold text-sm flex items-center gap-2">
-                      <Terminal className="w-4 h-4 text-emerald-400" /> Live Modbus TCP Hardware Bus
-                    </h2>
-                    <span className="text-xs text-slate-400">Polls: {packetsSent}</span>
+              {/* VoiceFlow & Quick Navigation */}
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-col justify-between space-y-4">
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-base font-bold text-white">VoiceFlow Control</h2>
+                    <button
+                      onClick={handleBrowserMic}
+                      className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white"
+                    >
+                      🎤 Speak
+                    </button>
                   </div>
-                  <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 font-mono text-[11px] text-slate-300 space-y-1.5 h-36 overflow-y-auto">
-                    {packetLogs.length === 0 ? (
-                      <div className="text-slate-500">Scanning hardware bus for {activeGh.plc_ip}...</div>
-                    ) : (
-                      packetLogs.map((log, i) => <div key={i} className="border-b border-slate-900 pb-1">{log}</div>)
-                    )}
+
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      processVoiceOrCommand(voiceCommand);
+                    }}
+                    className="flex gap-2"
+                  >
+                    <input
+                      value={voiceCommand}
+                      onChange={(e) => setVoiceCommand(e.target.value)}
+                      placeholder='e.g. "fan on", "water off", "shade close"'
+                      className="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-emerald-500"
+                    />
+                    <button
+                      type="submit"
+                      className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-white"
+                    >
+                      Send
+                    </button>
+                  </form>
+
+                  <div className="text-xs text-cyan-300 bg-slate-950 border border-slate-800 rounded-lg p-2.5">
+                    {voiceStatus}
                   </div>
                 </div>
-              </div>
-            </main>
-          )}
-        </>
-      )}
 
-      {/* ADD GREENHOUSE MODAL (WITH PLANT COUNT) */}
-      {showAddModal && (
-        <div className="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 z-50">
-          <form onSubmit={handleCreateGreenhouse} className="bg-slate-900 border border-slate-700 rounded-2xl p-6 w-full max-w-md space-y-3.5">
-            <h3 className="text-lg font-bold">Register Physical Greenhouse PLC</h3>
-            <div>
-              <label className="text-xs text-slate-400 block mb-1">Greenhouse Name</label>
-              <input type="text" required placeholder="e.g., Anuradhapura Poly-Tunnel 01" value={newGh.name} onChange={(e) => setNewGh({ ...newGh, name: e.target.value })} className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm" />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="text-xs text-slate-400 block mb-1">Location</label>
-                <input type="text" required placeholder="e.g., Anuradhapura" value={newGh.location} onChange={(e) => setNewGh({ ...newGh, location: e.target.value })} className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm" />
-              </div>
-              <div>
-                <label className="text-xs text-emerald-400 font-semibold block mb-1">පැළ ගණන (Plant Count)</label>
-                <input type="number" min="1" required value={newGh.plant_count} onChange={(e) => setNewGh({ ...newGh, plant_count: e.target.value })} className="w-full bg-slate-950 border border-emerald-700 rounded-xl px-3 py-2 text-sm font-bold text-emerald-300" />
+                <div className="pt-3 border-t border-slate-800 grid grid-cols-2 gap-2">
+                  <button
+                    onClick={() => setActiveTab("vision")}
+                    className="py-2.5 rounded-xl bg-cyan-600/20 hover:bg-cyan-600/30 border border-cyan-500/40 text-cyan-300 text-xs font-bold"
+                  >
+                    AI Vision Cams (6) →
+                  </button>
+                  <button
+                    onClick={() => setActiveTab("blocks")}
+                    className="py-2.5 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/40 text-sky-300 text-xs font-bold"
+                  >
+                    Block Studio IDE →
+                  </button>
+                </div>
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="text-xs text-slate-400 block mb-1">ESP32 Static IP Address</label>
-                <input type="text" required value={newGh.plc_ip} onChange={(e) => setNewGh({ ...newGh, plc_ip: e.target.value })} className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm font-mono" />
+
+            {/* SDN QoS + Fertigation NPK + Activity Logs */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+              {/* SDN Network QoS */}
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
+                <h3 className="text-sm font-bold text-white">SDN Traffic &amp; QoS Policy</h3>
+                <p className="text-xs text-slate-400">
+                  Prioritizes real-time Modbus TCP control over 6-camera JPEG uploads.
+                </p>
+                <div className="flex flex-col gap-2 text-xs">
+                  {[
+                    { id: "MODBUS_PRIORITY", label: "High QoS: Modbus Control > Cams" },
+                    { id: "VISION_BURST", label: "Scan Mode: 6-Cam Burst Upload" },
+                    { id: "LOW_BANDWIDTH", label: "Eco Mode: Throttled Telemetry" },
+                  ].map((m) => (
+                    <button
+                      key={m.id}
+                      onClick={() => {
+                        setQosMode(m.id);
+                        appendLog(`SDN Policy switched to ${m.label}`);
+                      }}
+                      className={`p-2.5 rounded-xl border text-left font-semibold transition ${
+                        qosMode === m.id
+                          ? "bg-emerald-950/60 border-emerald-500 text-emerald-300"
+                          : "bg-slate-950 border-slate-800 text-slate-400"
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
               </div>
-              <div>
-                <label className="text-xs text-slate-400 block mb-1">Modbus Slave ID</label>
-                <input type="text" required value={newGh.slave_id} onChange={(e) => setNewGh({ ...newGh, slave_id: e.target.value })} className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm font-mono" />
+
+              {/* NPK Fertigation Advisor */}
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
+                <h3 className="text-sm font-bold text-white">Smart Fertigation (NPK / EC)</h3>
+                <div className="flex items-center gap-3 text-xs">
+                  <label className="flex-1">
+                    <span className="text-slate-400 block mb-1">Crop Age (Days)</span>
+                    <input
+                      type="number"
+                      min="1"
+                      max="90"
+                      value={telemetry.growth_day}
+                      onChange={(e) =>
+                        setTelemetry((p) => ({ ...p, growth_day: Number(e.target.value) }))
+                      }
+                      className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-white"
+                    />
+                  </label>
+                  <button
+                    onClick={handleCalculateFertigation}
+                    className="mt-5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white"
+                  >
+                    Calculate
+                  </button>
+                </div>
+                <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs text-emerald-300 leading-relaxed">
+                  {fertRecommendation}
+                </div>
+              </div>
+
+              {/* Live Event Log */}
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
+                <h3 className="text-sm font-bold text-white">System Event Log</h3>
+                <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 font-mono text-[11px] space-y-1.5 h-36 overflow-y-auto">
+                  {activityLogs.map((entry, idx) => (
+                    <div key={idx} className="text-slate-300">
+                      {entry}
+                    </div>
+                  ))}
+                </div>
               </div>
             </div>
-            <div className="grid grid-cols-3 gap-2">
-              <div>
-                <label className="text-xs text-slate-400 block mb-1">Crop</label>
-                <input type="text" required value={newGh.crop} onChange={(e) => setNewGh({ ...newGh, crop: e.target.value })} className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm" />
-              </div>
-              <div>
-                <label className="text-xs text-slate-400 block mb-1">Country</label>
-                <select value={newGh.country} onChange={(e) => setNewGh({ ...newGh, country: e.target.value })} className="w-full bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-2 text-sm">
-                  <option value="Sri Lanka">Sri Lanka</option>
-                  <option value="Japan">Japan</option>
-                  <option value="Netherlands">Netherlands</option>
-                  <option value="Iran">Iran</option>
-                  <option value="Thailand">Thailand</option>
-                </select>
-              </div>
-              <div>
-                <label className="text-xs text-slate-400 block mb-1">Growth Day</label>
-                <input type="number" min="1" max="180" value={newGh.growth_day} onChange={(e) => setNewGh({ ...newGh, growth_day: e.target.value })} className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm" />
-              </div>
-            </div>
-            <div className="flex justify-end gap-2 pt-3">
-              <button type="button" onClick={() => setShowAddModal(false)} className="px-4 py-2 text-xs text-slate-400">Cancel</button>
-              <button type="submit" disabled={aiLoading} className="px-4 py-2 text-xs font-bold bg-emerald-600 hover:bg-emerald-500 rounded-xl">
-                {aiLoading ? 'Saving...' : 'Register & Calculate NPK'}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+          </div>
+        )}
+
+        {activeTab === "vision" && <VisionZonePanel />}
+
+        {activeTab === "blocks" && <BlockCodingIDE />}
+      </main>
     </div>
   );
 }
