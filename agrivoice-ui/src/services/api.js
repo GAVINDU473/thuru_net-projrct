@@ -18,6 +18,13 @@ async function req(path, opts = {}) {
 }
 
 export const api = {
+  getLayout: id=>req(`/api/v1/greenhouses/${id}/layout`),
+  saveLayout: (id,zones)=>req(`/api/v1/greenhouses/${id}/layout`,{method:"PUT",body:JSON.stringify({zones})}),
+  getReports: (id,start,end)=>req(`/api/v1/greenhouses/${id}/reports?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`),
+  addStock: (id,p)=>req(`/api/v1/greenhouses/${id}/stock`,{method:'POST',body:JSON.stringify(p)}),
+  addTrade: (id,p)=>req(`/api/v1/greenhouses/${id}/trade`,{method:'POST',body:JSON.stringify(p)}),
+  getVisionMode: id=>req(`/api/v1/vision/mode?greenhouse_id=${id}`),
+  setVisionMode: (id,mode)=>req(`/api/v1/vision/mode?greenhouse_id=${id}`,{method:'POST',body:JSON.stringify({mode})}),
   login: (username, password) => req("/api/v1/auth/login", { method: "POST", body: JSON.stringify({ username, password }) }),
   register: (username, full_name, password) => req("/api/v1/auth/register", { method: "POST", body: JSON.stringify({ username, full_name, password }) }),
   getCrops: () => req("/api/v1/crops"),
@@ -38,9 +45,9 @@ export const api = {
 
   // Disease Detection AI, 2D Map & Auto Fertilizer Adjustment
   getVisionZones: (ghId) => req(`/api/v1/vision/zones${ghId ? `?greenhouse_id=${ghId}` : ""}`),
-  scanVision: (zone = "ALL", crop = "Greenhouse Crop", ghId = null, autoFert = true) =>
+  scanVision: (zone = "ALL", crop = "Greenhouse Crop", ghId = null, autoFert = false) =>
     req(`/api/v1/vision/scan?zone=${encodeURIComponent(zone)}&crop=${encodeURIComponent(crop)}${ghId ? `&greenhouse_id=${ghId}` : ""}&auto_adjust_fert=${autoFert}`, { method: "POST" }),
-  uploadVisionPhoto: (zoneKey, crop, file, ghId = null, autoFert = true) => {
+  uploadVisionPhoto: (zoneKey, crop, file, ghId = null, autoFert = false) => {
     const fd = new FormData();
     fd.append("file", file);
     return req(`/api/v1/vision/upload-file/${encodeURIComponent(zoneKey)}?crop=${encodeURIComponent(crop)}${ghId ? `&greenhouse_id=${ghId}` : ""}&auto_adjust_fert=${autoFert}`, { method: "POST", body: fd });
