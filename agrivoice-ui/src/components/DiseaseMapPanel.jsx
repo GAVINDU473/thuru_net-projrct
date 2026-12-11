@@ -1,3 +1,4 @@
+import { PrivateImage } from "./PortalPages";
 import React, { useState } from "react";
 import {
   Bug, MapPin, RefreshCw, Upload, AlertTriangle, CheckCircle2,
@@ -14,8 +15,8 @@ export default function DiseaseMapPanel({
   lang,
   t,
 }) {
-  const [selectedKey, setSelectedKey] = useState(towers[0]?.zone_key || "CAM1_T1_T3_Outer");
-  const [autoAdjustFert, setAutoAdjustFert] = useState(true);
+  const [selectedKey, setSelectedKey] = useState(towers[0]?.zone_key || "");
+  const [autoAdjustFert, setAutoAdjustFert] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [banner, setBanner] = useState("");
 
@@ -25,11 +26,11 @@ export default function DiseaseMapPanel({
   const handleFullScan = async () => {
     if (!greenhouse) return;
     setScanning(true);
-    setBanner(t("මුළු හරිතාගාරයේම කැමරා 6 ස්කෑන් වෙමින් පවතී...", "Scanning all 6 greenhouse cameras..."));
+    setBanner(t("සම්බන්ධ කළ කැමරා ස්කෑන් වෙමින්...", "Scanning assigned cameras..."));
     const res = await api.scanVision("ALL", greenhouse.crop, greenhouse.id, autoAdjustFert);
     setScanning(false);
     if (res.ok && res.data?.reachable_count > 0) {
-      setBanner(t(`කැමරා ${res.data.reachable_count}/6 ස්කෑන් අවසන්!`, `Scanned ${res.data.reachable_count}/6 cameras!`));
+      setBanner(t(`කැමරා ${res.data.reachable_count}/${res.data.total_zones} ස්කෑන් අවසන්!`, `Scanned ${res.data.reachable_count}/${res.data.total_zones} cameras!`));
     } else {
       setBanner(t("ESP32-CAM සම්බන්ධ නැත — ඕනෑම කලාපයකට ඡායාරූපයක් Upload කර AI රෝග පරීක්ෂාව දැන්ම අත්හදා බලන්න.", "ESP32-CAMs offline — upload a plant photo to any zone on the map to test Disease AI."));
     }
@@ -83,7 +84,7 @@ export default function DiseaseMapPanel({
               <p className="text-xs text-[#5E7368]">
                 {t(
                   "මුළු හරිතාගාරයම ස්කෑන් කර ඕනෑම රෝගයක්/පළිබෝධයක් හඳුනාගෙන සිතියමේ පෙන්වා පොහොර ස්වයංක්‍රීයව Adjust කරයි",
-                  "Scans every zone to detect any disease/pest/deficiency, pinpoints hotspots on the map, and auto-adjusts fertigation"
+                  "Scans every zone to detect any disease/pest/deficiency, shows estimated hotspots and advisory treatment options"
                 )}
               </p>
             </div>
@@ -93,7 +94,7 @@ export default function DiseaseMapPanel({
             <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-[#F3F6F4] border border-[#D5DFD9] text-xs font-bold cursor-pointer">
               <input
                 type="checkbox"
-                checked={autoAdjustFert}
+                disabled checked={autoAdjustFert}
                 onChange={(e) => setAutoAdjustFert(e.target.checked)}
                 className="accent-[#1B4332]"
               />
@@ -102,7 +103,7 @@ export default function DiseaseMapPanel({
 
             <button
               onClick={handleFullScan}
-              disabled={scanning || !greenhouse}
+              disabled={scanning || !greenhouse || !towers.some(z=>z.camIp!=="Not assigned")}
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#1B4332] hover:bg-[#143326] text-white text-xs font-extrabold shadow transition disabled:opacity-50"
             >
               <RefreshCw className={`w-4 h-4 ${scanning ? "animate-spin" : ""}`} />
@@ -140,18 +141,11 @@ export default function DiseaseMapPanel({
           {/* Physical Greenhouse Structure Frame */}
           <div className="rounded-3xl border-2 border-emerald-500/40 bg-[#122D21] p-4 relative">
             <div className="text-center text-[10px] font-extrabold uppercase tracking-widest text-emerald-300/80 mb-3 pb-2 border-b border-white/10">
-              ▲ {t("උතුර — Cooling Pads & Exhaust Fan (Y0)", "NORTH — Cooling Pads & Exhaust Fan (Y0)")} ▲
+              ▲ {t("වගා කලාප සිතියම", "CONFIGURED GROWING AREA")} ▲
             </div>
 
-            {/* 2 Columns x 3 Rows Physical Grow Zones */}
-            <div className="grid grid-cols-2 gap-3.5 relative">
-              {/* Center Walking Aisle Label */}
-              <div className="hidden sm:flex pointer-events-none absolute inset-y-0 left-1/2 -translate-x-1/2 items-center">
-                <span className="bg-[#0D2218]/90 text-[9px] font-bold tracking-widest uppercase text-emerald-300/60 px-1.5 py-3 rounded-full [writing-mode:vertical-rl]">
-                  AISLE
-                </span>
-              </div>
-
+            <div className="gap-3.5 relative" style={{display:'grid',gridTemplateColumns:`repeat(${Math.max(1,...towers.map(z=>z.col+1))}, minmax(120px,1fr))`,overflowX:'auto'}}>
+              {!towers.length&&<p>{t("පළමුව කලාප එකතු කරන්න.","Add growing zones above to build your map.")}</p>}
               {towers.map((tw) => {
                 const isSel = selected?.zone_key === tw.zone_key;
                 const infected = tw.connected && !tw.is_healthy;
@@ -167,12 +161,13 @@ export default function DiseaseMapPanel({
                 return (
                   <div
                     key={tw.id}
+                    style={{gridRow:tw.row+1,gridColumn:tw.col+1}}
                     onClick={() => setSelectedKey(tw.zone_key)}
                     className={`relative cursor-pointer rounded-2xl p-3.5 border-2 min-h-[128px] flex flex-col justify-between transition-all ${cardStyle} ${
                       isSel ? "ring-2 ring-[#FBC943] scale-[1.01]" : "hover:border-white/50"
                     }`}
                   >
-                    {/* Exact Infection Hotspot Pin inside the Zone */}
+                    {/* Estimated image hotspot (not a surveyed location) Pin inside the Zone */}
                     {infected && (
                       <div
                         style={{ left: `${tw.hotspot_x || 50}%`, top: `${tw.hotspot_y || 50}%` }}
@@ -188,7 +183,7 @@ export default function DiseaseMapPanel({
                     <div className="flex items-start justify-between gap-1 relative z-20">
                       <div>
                         <span className="text-[10px] font-black uppercase tracking-wider text-[#FBC943]">
-                          {tw.id} • {t(tw.sector_si, tw.sector_en)}
+                          {tw.kind || "Zone"} • {t(tw.sector_si, tw.sector_en)}
                         </span>
                         <p className="text-xs font-extrabold mt-0.5">{tw.name}</p>
                       </div>
@@ -205,7 +200,7 @@ export default function DiseaseMapPanel({
                     <div className="relative z-20 mt-2">
                       <p className="text-[11px] font-bold truncate">
                         {!tw.connected
-                          ? t("කැමරාව සම්බන්ධ නැත", "Camera Not Connected")
+                          ? t("කැමරාව සම්බන්ධ නැත", "No analyzed image")
                           : tw.is_healthy
                           ? t("නිරෝගී වගාවකි", "Healthy Canopy")
                           : (lang === "en" ? tw.disease_name_en : tw.disease_name_si)}
@@ -222,7 +217,7 @@ export default function DiseaseMapPanel({
             </div>
 
             <div className="text-center text-[10px] font-extrabold uppercase tracking-widest text-emerald-300/80 mt-3 pt-2 border-t border-white/10">
-              ▼ {t("දකුණ — පිවිසුම & Fertigation Tank (Y1 / Y2)", "SOUTH — Entrance & Fertigation Tank (Y1 / Y2)")} ▼
+              ▼ {t("අභිරුචි සැලැස්ම", "CUSTOM LAYOUT")} ▼
             </div>
           </div>
         </div>
@@ -250,7 +245,7 @@ export default function DiseaseMapPanel({
                 {/* Captured Image with Disease Hotspot Marker */}
                 {selected.image_url ? (
                   <div className="relative rounded-2xl overflow-hidden border border-[#DCE6E0] h-44 bg-black">
-                    <img src={`${API_BASE}${selected.image_url}`} alt={selected.name} className="w-full h-full object-cover" />
+                    <PrivateImage path={selected.image_url} alt={selected.name} className="w-full h-full object-cover" />
                     {!selected.is_healthy && (
                       <div
                         style={{ left: `${selected.hotspot_x || 50}%`, top: `${selected.hotspot_y || 50}%` }}
@@ -266,7 +261,7 @@ export default function DiseaseMapPanel({
                 ) : (
                   <div className="h-36 rounded-2xl bg-[#F3F6F4] border border-dashed border-[#C7D6CD] flex flex-col items-center justify-center text-center p-4 text-[#5E7368] text-xs">
                     <WifiOff className="w-6 h-6 mb-1.5 opacity-60" />
-                    <p className="font-bold">{t("කැමරාව සම්බන්ධ කර නැත", "Camera Not Connected")}</p>
+                    <p className="font-bold">{t("කැමරාව සම්බන්ධ කර නැත", "No analyzed image")}</p>
                     <p className="text-[11px] mt-0.5">{t("ඉහළ Upload බොත්තමෙන් ඕනෑම රෝගී පත්‍රයක ඡායාරූපයක් දී AI පරීක්ෂාව කරන්න.", "Upload any plant photo above to run Universal Disease AI.")}</p>
                   </div>
                 )}
