@@ -1,6 +1,7 @@
 import asyncio, base64, hashlib, hmac, json, os, secrets, sqlite3, time
 from contextlib import asynccontextmanager
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
+import re, math
 from typing import Any, Dict, List, Optional, Union
 import joblib, pandas as pd
 from dotenv import load_dotenv
@@ -24,7 +25,11 @@ from vision_scheduler import scheduler_router, vision_background_loop
 PLC_PORT = int(os.getenv("PLC_PORT", "502"))
 DB_PATH = "agrivoice_production.db" if (not os.path.exists("thurunet_production.db") and os.path.exists("agrivoice_production.db")) else "thurunet_production.db"
 MODEL_PATH = "agrivoice_ai_model.pkl" if (not os.path.exists("thurunet_ai_model.pkl") and os.path.exists("agrivoice_ai_model.pkl")) else "thurunet_ai_model.pkl"
-APP_SECRET = os.getenv("APP_SECRET_KEY", "thurunet-commercial-secret-key-2026")
+APP_SECRET = os.getenv("APP_SECRET_KEY") or secrets.token_hex(32)
+LIVE_HARDWARE = os.getenv("LIVE_HARDWARE", "false").lower() == "true"
+ALLOWED_PLC_IP = os.getenv("PLC_IP", "192.168.1.150")
+ENABLED_CHANNELS = {0} if os.getenv("ENABLE_FAN", "false").lower()=="true" else set()
+ENABLE_SERVO = os.getenv("ENABLE_SERVO", "false").lower() == "true"
 CORS_ORIGINS = [
     o.strip()
     for o in os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000").split(",")
@@ -90,6 +95,7 @@ def init_db():
         relay_y0 INTEGER, relay_y1 INTEGER, relay_y2 INTEGER, relay_y3 INTEGER, hw_mask INTEGER DEFAULT 0)""")
     _ensure_col(cur, "telemetry_logs", "greenhouse_id", "INTEGER DEFAULT 1")
     _ensure_col(cur, "telemetry_logs", "hw_mask", "INTEGER DEFAULT 0")
+    _ensure_col(cur, "telemetry_logs", "light_state", "TEXT")
     _ensure_col(cur, "task_history", "greenhouse_id", "INTEGER DEFAULT 0")
     _ensure_col(cur, "greenhouses", "plant_count", "INTEGER NOT NULL DEFAULT 100")
     _ensure_col(cur, "greenhouses", "planted_date", "TEXT")
@@ -97,7 +103,10 @@ def init_db():
     c.commit(); c.close()
 
 
-crop_ml_model = joblib.load(MODEL_PATH) if os.path.exists(MODEL_PATH) else None
+crop_ml_model = None
+if os.getenv('ENABLE_ML_MODEL','false').lower()=='true' and os.path.exists(MODEL_PATH):
+    try: crop_ml_model=joblib.load(MODEL_PATH) # only locally trusted model files
+    except Exception as exc: print('Model unavailable:',type(exc).__name__)
 
 
 def calc_growth_day(planted_date_str: Optional[str], fallback_day: int = 1) -> int:
@@ -143,7 +152,7 @@ def current_user(authorization: Optional[str] = Header(default=None)) -> Dict[st
 
 # --- SCHEMAS ---
 class RegisterReq(BaseModel):
-    username: str = Field(min_length=3); full_name: str = Field(min_length=2); password: str = Field(min_length=4)
+    username: str = Field(min_length=3); full_name: str = Field(min_length=2); password: str = Field(min_length=8)
 
 class LoginReq(BaseModel):
     username: str; password: str
@@ -151,7 +160,7 @@ class LoginReq(BaseModel):
 class GhCreate(BaseModel):
     name: str; location: str = "Kandy, Sri Lanka"; plc_ip: str = "192.168.1.150"
     slave_id: str = "0x01"; crop: str = "Strawberry"; planted_date: Optional[str] = None
-    growth_day: Optional[int] = None; plant_count: int = 100; auto_pilot: bool = True
+    growth_day: Optional[int] = None; plant_count: int = 100; auto_pilot: bool = False
 
 class AutoPilotReq(BaseModel):
     enabled: bool
@@ -188,7 +197,7 @@ def get_crop_plan(
 ):
     key = _resolve_crop_key(crop)
     p = WORLD_CROPS.get(key, {
-        "cat": "Custom", "best": "Netherlands (Standard)", "tmin": 18.0, "tmax": 25.0,
+        "cat": "Custom", "best": "Unverified custom profile", "tmin": 18.0, "tmax": 25.0,
         "lmin": 18000, "lmax": 38000, "wmin": 50, "wmax": 85, "ph": 6.0, "ec": 1.6,
         "npk": "19-19-19", "gw": 3.5, "doses": 3, "cycle": 75, "ypp": 1.2, "yunit": "kg",
     })
@@ -203,7 +212,7 @@ def get_crop_plan(
             pass
 
     stage, mult, ec_m = (
-        ("Seedling", 0.55, 0.70) if day <= 14 else ("Vegetative", 1.0, 1.0) if day <= 45 else ("Flowering / Fruiting", 1.25, 1.15) if day <= 75 else ("Harvest / Flush", 0.65, 0.75)
+        ("Seedling", 0.55, 0.70) if day <= p["cycle"]*0.16 else ("Vegetative", 1.0, 1.0) if day <= p["cycle"]*0.50 else ("Flowering / Fruiting", 1.25, 1.15) if day <= p["cycle"]*0.83 else ("Harvest / Flush", 0.65, 0.75)
     )
     doses = p["doses"]
     note_si = "සෙන්සර් සම්බන්ධ නැති නිසා සම්මත පොහොර වාර ගණන ගණනය කර ඇත."
@@ -234,6 +243,7 @@ def get_crop_plan(
     dose_hours = {1: [8], 2: [8, 16], 3: [7, 12, 17], 4: [7, 11, 15, 18], 5: [7, 10, 13, 16, 18]}.get(min(5, max(1, doses)), [7, 12, 17])
     daily_l = round(plants * 0.45 * mult * (1.15 if (live_t and live_t > 29) else 1.0), 1)
     return {
+        "profile_verified": key is not None, "profile_note": "Built-in reference estimates; validate locally before enabling automatic control" if key else "Unverified custom crop: generic reference only; automation disabled",
         "crop": key or crop, "category": p["cat"], "emulated_country": p["best"],
         "growth_stage": stage, "growth_day": day, "cycle_days": p["cycle"],
         "yield_per_plant": p["ypp"], "yield_unit": p["yunit"], "engine": eng,
@@ -316,7 +326,7 @@ def compute_yield_forecast(gh: Dict[str, Any], plan: Dict[str, Any], enriched_ru
     avg_rule = (sum(r["validation"]["score"] for r in enriched_rules) / len(enriched_rules)) if enriched_rules else 94.0
     eff = max(0.45, min(1.0, avg_rule / 100.0))
 
-    d_alerts = get_active_disease_alerts()
+    d_alerts = get_active_disease_alerts(gh["id"])
     if d_alerts:
         eff *= max(0.65, 1.0 - (len(d_alerts) * 0.06))
 
@@ -342,12 +352,16 @@ def _i16(v: int) -> int: return v - 65536 if v >= 32768 else v
 def _mask(m: int) -> Dict[str, bool]: return {"temp_sensor": bool(m & 1), "ldr_sensor": bool(m & 2), "water_sensor": bool(m & 4), "aux_switch": bool(m & 8), "relays_ready": bool(m & 16)}
 
 def _write_coil(ip: str, ch: int, state: bool) -> bool:
+    if ch not in ENABLED_CHANNELS and state: return False
+    if not LIVE_HARDWARE or ip != ALLOWED_PLC_IP: return False
     cl = ModbusTcpClient(ip, port=PLC_PORT, timeout=1.8)
     if not cl.connect(): return False
     try: return not cl.write_coil(address=ch, value=state).isError()
     finally: cl.close()
 
 def _write_servo(ip: str, ang: int) -> bool:
+    if not ENABLE_SERVO: return False
+    if not LIVE_HARDWARE or ip != ALLOWED_PLC_IP: return False
     cl = ModbusTcpClient(ip, port=PLC_PORT, timeout=1.8)
     if not cl.connect(): return False
     try: return not cl.write_register(address=0, value=max(0, min(90, int(ang)))).isError()
@@ -355,7 +369,7 @@ def _write_servo(ip: str, ang: int) -> bool:
 
 def read_plc(ip: str) -> Dict[str, Any]:
     cl = ModbusTcpClient(ip, port=PLC_PORT, timeout=1.5)
-    if not cl.connect():
+    if not LIVE_HARDWARE or ip != ALLOWED_PLC_IP or not cl.connect():
         return {"online": False, "plc_ip": ip, "temperature": None, "light_lux": None, "water_level": None, "relays": {k: None for k in CH_NAME.values()}, "servo_angle": None, "hw_mask": 0, "sensors_connected": _mask(0)}
     try:
         regs = cl.read_input_registers(address=0, count=4)
@@ -364,13 +378,14 @@ def read_plc(ip: str) -> Dict[str, Any]:
         hm = regs.registers[3] if (not regs.isError() and len(regs.registers) >= 4) else 0
         ok = _mask(hm)
         rt = _i16(regs.registers[0]) if not regs.isError() else -999
-        rl = _i16(regs.registers[1]) if not regs.isError() else -1
+        rl = regs.registers[1] if not regs.isError() else 65535
         rw = _i16(regs.registers[2]) if not regs.isError() else -1
         bits = coils.bits[:4] if not coils.isError() else [None] * 4
         return {
             "online": True, "plc_ip": ip,
             "temperature": round(rt / 10.0, 1) if (ok["temp_sensor"] and rt > -500 and rt != -999) else None,
-            "light_lux": rl if (ok["ldr_sensor"] and rl >= 0) else None,
+            "light_lux": rl if (ok["ldr_sensor"] and 0 <= rl < 65535 and os.getenv("LIGHT_SENSOR_MODE", "digital") == "lux") else None,
+            "light_state": ("Bright" if rl == 1 else "Dark") if (ok["ldr_sensor"] and rl in (0,1) and os.getenv("LIGHT_SENSOR_MODE", "digital") == "digital") else None,
             "water_level": rw if (ok["water_sensor"] and 0 <= rw <= 100) else None,
             "relays": {CH_NAME[i]: (bool(bits[i]) if bits[i] is not None else None) for i in range(4)},
             "servo_angle": min(90, hregs.registers[0]) if not hregs.isError() else None,
@@ -386,7 +401,7 @@ def engage_autonomous_environment(gh: Dict[str, Any], st: Dict[str, Any], plan: 
     cl, fert = plan["climate"], plan["fertigation"]
     now_ts = time.time()
 
-    if not bool(gh.get("auto_pilot", 1)):
+    if str(gh_id) != os.getenv("LIVE_GREENHOUSE_ID", "") or not bool(gh.get("auto_pilot", 0)) or not plan.get("profile_verified", False) or os.getenv("AUTO_PROFILE_APPROVED", "false").lower() != "true":
         return {"enabled": False, "state": "PAUSED", "last_sync": datetime.now().strftime("%H:%M:%S"), "summary_si": "AI Auto-Pilot තාවකාලිකව නවතා ඇත.", "summary_en": "AI Auto-Pilot paused.", "decisions": []}
     if now_ts < manual_override_until.get(gh_id, 0):
         rem = int(manual_override_until[gh_id] - now_ts)
@@ -406,15 +421,23 @@ def engage_autonomous_environment(gh: Dict[str, Any], st: Dict[str, Any], plan: 
 
     decisions = []
     temp, water, lux = st["temperature"], st["water_level"], st["light_lux"]
-    if temp is not None:
+    if temp is not None and 0 in ENABLED_CHANNELS:
         cur = st["relays"].get("Y0_FAN")
         want = True if temp > cl["fan_trigger_c"] else (False if temp < cl["fan_trigger_c"] - 1.5 else bool(cur))
+        matching = set()
+        for r in _fetch_enriched_rules(gh, plan["growth_day"]):
+            if r["source"] == "AI Auto" or r["validation"]["verdict"] == "INCORRECT" or r["device"] != "Y0_FAN" or r["sensor"].lower() != "temperature": continue
+            v=float(r["threshold"]); op=r["operator"]
+            if ((op==">" and temp>v) or (op=="<" and temp<v) or (op==">=" and temp>=v) or (op=="<=" and temp<=v)) and r["action"] in ("ON","OFF"): matching.add(r["action"])
+        if len(matching)==1: want = "ON" in matching
+        if len(matching)>1: want = bool(cur) # hold on conflict; do not oscillate
         if cur != want and _write_coil(ip, 0, want): st["relays"]["Y0_FAN"] = want
-        decisions.append({"channel": "Y0_FAN", "status": "ACTIVE" if want else "OPTIMAL", "si": f"Temp {temp}°C → Fan {'ON' if want else 'OFF'}", "en": f"Temp {temp}°C → Fan {'ON' if want else 'OFF'}"})
+        decisions.append({"channel": "Y0_FAN", "status": "ACTIVE" if st["relays"].get("Y0_FAN") else "STANDBY", "si": f"Temp {temp}°C → Fan {'ON' if want else 'OFF'}", "en": f"Temp {temp}°C → Fan {'ON' if want else 'OFF'}"})
     else:
+        if st["relays"].get("Y0_FAN") is True: _write_coil(ip,0,False)
         decisions.append({"channel": "Y0_FAN", "status": "NO_SENSOR", "si": "Temp සෙන්සරය නැත", "en": "Temp sensor N/C"})
 
-    if water is not None:
+    if water is not None and 1 in ENABLED_CHANNELS:
         cur = st["relays"].get("Y1_PUMP")
         want = True if water < cl["water_min_pct"] else (False if water >= cl["water_max_pct"] else bool(cur))
         if cur != want and _write_coil(ip, 1, want): st["relays"]["Y1_PUMP"] = want
@@ -431,7 +454,8 @@ def engage_autonomous_environment(gh: Dict[str, Any], st: Dict[str, Any], plan: 
         decisions.append({"channel": "SERVO", "status": "NO_SENSOR", "si": "LDR සෙන්සරය නැත", "en": "LDR sensor N/C"})
 
     now_dt = datetime.now()
-    want_fert = (now_dt.hour in fert["dose_hours"]) and (now_dt.minute < 3) and (fert["daily_alberts_grams"] > 0) and (water is None or water >= 20)
+    # Dosing is advisory until calibrated flow, tank interlock and dosing limits are installed.
+    want_fert = False
     if st["relays"].get("Y2_FERT") != want_fert and _write_coil(ip, 2, want_fert): st["relays"]["Y2_FERT"] = want_fert
     decisions.append({"channel": "Y2_FERT", "status": "ADJUSTED" if fert["disease_adjusted"] else ("ACTIVE" if want_fert else "SCHEDULED"), "si": f"{fert['grams_per_dose']}g/වාරය ({fert['doses_per_day']}x)", "en": f"{fert['grams_per_dose']}g/dose ({fert['doses_per_day']}x)"})
 
@@ -448,18 +472,19 @@ def _fetch_enriched_rules(gh: Dict[str, Any], active_day: int) -> List[Dict[str,
     return [{**dict(r), "validation": validate_rule(ValidateReq(crop=gh["crop"], growth_day=active_day, sensor=r["sensor"], operator=r["operator"], threshold=r["threshold"], device=r["device"], action=r["action"]))} for r in rows]
 
 
-def sync_greenhouse_cycle(gh: Dict[str, Any], log_telemetry: bool = True) -> Dict[str, Any]:
+def sync_greenhouse_cycle(gh: Dict[str, Any], log_telemetry: bool = True, actuate: bool = True) -> Dict[str, Any]:
     active_day = calc_growth_day(gh.get("planted_date"), gh.get("growth_day", 1))
-    st = read_plc(gh["plc_ip"])
+    physical = str(gh["id"]) == os.getenv("LIVE_GREENHOUSE_ID", "")
+    st = read_plc(gh["plc_ip"] if physical else "unassigned")
     plan = get_crop_plan(gh["crop"], active_day, gh.get("plant_count", 100), st["temperature"], st["water_level"], greenhouse_id=gh["id"])
-    ap = engage_autonomous_environment({**gh, "growth_day": active_day}, st, plan)
-    if log_telemetry and st["online"] and any(v is not None for v in (st["temperature"], st["light_lux"], st["water_level"])):
+    ap = engage_autonomous_environment({**gh, "growth_day": active_day}, st, plan) if actuate else {"enabled": bool(gh.get("auto_pilot")), "state": "MONITORING", "summary_en": "Background automation only; live control requires configuration", "summary_si": "පසුබිම් පාලනය", "decisions": []}
+    if log_telemetry and st["online"]:
         try:
             c = _db(); r = st["relays"]
-            c.execute("INSERT INTO telemetry_logs (greenhouse_id, timestamp, temperature, light_lux, water_level, relay_y0, relay_y1, relay_y2, relay_y3, hw_mask) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            c.execute("INSERT INTO telemetry_logs (greenhouse_id, timestamp, temperature, light_lux, water_level, relay_y0, relay_y1, relay_y2, relay_y3, hw_mask, light_state) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                       (gh["id"], datetime.now().strftime("%Y-%m-%d %H:%M:%S"), st["temperature"], st["light_lux"], st["water_level"],
                        int(r["Y0_FAN"]) if r["Y0_FAN"] is not None else None, int(r["Y1_PUMP"]) if r["Y1_PUMP"] is not None else None,
-                       int(r["Y2_FERT"]) if r["Y2_FERT"] is not None else None, int(r["Y3_AUX"]) if r["Y3_AUX"] is not None else None, st["hw_mask"]))
+                       int(r["Y2_FERT"]) if r["Y2_FERT"] is not None else None, int(r["Y3_AUX"]) if r["Y3_AUX"] is not None else None, st["hw_mask"],st.get("light_state")))
             c.commit(); c.close()
         except Exception:
             pass
@@ -469,9 +494,18 @@ def sync_greenhouse_cycle(gh: Dict[str, Any], log_telemetry: bool = True) -> Dic
 def _sync_all_sync(owner: Optional[str] = None):
     try:
         c = _db()
-        rows = c.execute("SELECT * FROM greenhouses WHERE owner_username=? AND auto_pilot=1" if owner else "SELECT * FROM greenhouses WHERE auto_pilot=1", (owner,) if owner else ()).fetchall()
+        rows = c.execute("SELECT * FROM greenhouses WHERE owner_username=?" if owner else "SELECT * FROM greenhouses", (owner,) if owner else ()).fetchall()
         c.close()
-        for r in rows: sync_greenhouse_cycle(dict(r), log_telemetry=True)
+        for r in rows:
+            try:
+                g=dict(r)
+                if LIVE_HARDWARE and str(g['id'])==os.getenv('LIVE_GREENHOUSE_ID','') and g['plc_ip']==ALLOWED_PLC_IP:
+                    cl=ModbusTcpClient(g['plc_ip'],port=PLC_PORT,timeout=1.8)
+                    try:
+                        if cl.connect(): cl.write_register(address=3,value=int(time.time())%65535+1)
+                    finally: cl.close()
+                sync_greenhouse_cycle(g, log_telemetry=True)
+            except Exception as exc: print('PLC cycle error:',type(exc).__name__)
     except Exception:
         pass
 
@@ -497,7 +531,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="ThuruNet (තුරුනෙට්) Smart Greenhouse & Disease AI API", version="8.0.0", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=CORS_ORIGINS, allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 os.makedirs(os.path.join("static", "captures"), exist_ok=True)
-app.mount("/static", StaticFiles(directory="static"), name="static")
+
 app.include_router(vision_router)
 app.include_router(scheduler_router)
 
@@ -530,7 +564,6 @@ async def login(req: LoginReq):
     u = req.username.strip().lower(); c = _db()
     r = c.execute("SELECT username, full_name, password_hash FROM users WHERE username=?", (u,)).fetchone(); c.close()
     if not r or not verify_pw(req.password, r["password_hash"]): raise HTTPException(401, "Invalid credentials / Username හෝ Password වැරදියි")
-    asyncio.create_task(asyncio.to_thread(_sync_all_sync, r["username"]))
     return {"ok": True, "token": make_token(r["username"], r["full_name"]), "user": {"username": r["username"], "full_name": r["full_name"]}}
 
 @app.get("/api/v1/greenhouses")
@@ -547,10 +580,17 @@ def list_gh(user=Depends(current_user)):
 
 @app.post("/api/v1/greenhouses")
 def create_gh(req: GhCreate, user=Depends(current_user)):
-    pdate = req.planted_date.strip()[:10] if req.planted_date else date.today().isoformat()
+    if not req.crop.strip() or len(req.crop.strip())>80: raise HTTPException(400,"Invalid crop name")
+    if req.auto_pilot and not _resolve_crop_key(req.crop): raise HTTPException(409,"Custom crop targets require review before automation")
+    if not 1 <= req.plant_count <= 100000: raise HTTPException(400, "Invalid plant count")
+    try:
+        pdate = date.fromisoformat(req.planted_date[:10]).isoformat() if req.planted_date else (date.today()-timedelta(days=max(0,(req.growth_day or 1)-1))).isoformat()
+        if pdate > date.today().isoformat(): raise ValueError()
+    except (ValueError, OverflowError): raise HTTPException(400, "Invalid planting date")
     active_day = calc_growth_day(pdate, req.growth_day or 1)
     plan = get_crop_plan(req.crop, active_day, req.plant_count); cl = plan["climate"]
     c = _db(); cur = c.cursor()
+    if LIVE_HARDWARE and cur.execute("SELECT 1 FROM greenhouses WHERE plc_ip=?",(req.plc_ip.strip(),)).fetchone(): c.close(); raise HTTPException(409,"PLC already assigned")
     cur.execute("INSERT INTO greenhouses (owner_username, name, location, plc_ip, slave_id, crop, country, growth_day, daily_summary, plant_count, planted_date, auto_pilot) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                 (user["username"], req.name.strip(), req.location.strip(), req.plc_ip.strip(), req.slave_id, req.crop.strip(), plan["emulated_country"], active_day, f"Auto-Emulating {plan['emulated_country']}", req.plant_count, pdate, 1 if req.auto_pilot else 0))
     gid = cur.lastrowid
@@ -564,9 +604,12 @@ def create_gh(req: GhCreate, user=Depends(current_user)):
 @app.post("/api/v1/greenhouses/{gh_id}/autopilot")
 def set_autopilot(gh_id: int, req: AutoPilotReq, user=Depends(current_user)):
     gh = _owned_gh(gh_id, user["username"])
+    if req.enabled and not _resolve_crop_key(gh["crop"]): raise HTTPException(409,"Custom crop targets require review before automation")
     c = _db(); c.execute("UPDATE greenhouses SET auto_pilot=? WHERE id=? AND owner_username=?", (1 if req.enabled else 0, gh_id, user["username"])); c.commit(); c.close()
     if req.enabled: manual_override_until.pop(gh_id, None)
     gh["auto_pilot"] = 1 if req.enabled else 0
+    if not req.enabled and str(gh_id)==os.getenv("LIVE_GREENHOUSE_ID", ""):
+        for ch in range(4): _write_coil(gh["plc_ip"],ch,False)
     return {"ok": True, "auto_pilot": req.enabled, "autopilot": sync_greenhouse_cycle(gh, False)["autopilot"]}
 
 @app.post("/api/v1/greenhouses/{gh_id}/sync-now")
@@ -587,22 +630,22 @@ def delete_gh(gh_id: int, user=Depends(current_user)):
 @app.get("/api/v1/greenhouses/{gh_id}/telemetry")
 def telemetry(gh_id: int, user=Depends(current_user)):
     gh = _owned_gh(gh_id, user["username"])
-    cy = sync_greenhouse_cycle(gh, True)
+    cy = sync_greenhouse_cycle(gh, False, actuate=False)
     st, plan, ap = cy["state"], cy["plan"], cy["autopilot"]
     enriched_rules = _fetch_enriched_rules(gh, cy["active_day"])
     yield_fc = compute_yield_forecast(gh, plan, enriched_rules, st)
     cl = plan["climate"]
 
     # Merge Disease Alerts + Hardware Alerts
-    alerts = list(get_active_disease_alerts())
+    alerts = list(get_active_disease_alerts(gh["id"]))
     if not st["online"]:
         alerts.append({"severity": "critical", "title_si": f"Micro-PLC සම්බන්ධ නැත ({gh['plc_ip']})", "title_en": f"Micro-PLC Offline ({gh['plc_ip']})", "detail_si": "ESP32 Wi-Fi සහ IP ලිපිනය පරීක්ෂා කරන්න.", "detail_en": "Check ESP32 Wi-Fi and IP."})
     else:
         sc = st["sensors_connected"]
         if not sc["temp_sensor"]: alerts.append({"severity": "warning", "title_si": "උෂ්ණත්ව සෙන්සරය නැත", "title_en": "Temp Sensor Not Set", "detail_si": "GPIO 4 සෙන්සරය නැත.", "detail_en": "GPIO 4 probe missing."})
-        elif st["temperature"] > cl["fan_trigger_c"]: alerts.append({"severity": "critical", "title_si": f"අධික උෂ්ණත්වය ({st['temperature']}°C)", "title_en": f"High Temp ({st['temperature']}°C)", "detail_si": "Cooling Fan ON කළා.", "detail_en": "Cooling Fan engaged."})
+        elif st["temperature"] is not None and st["temperature"] > cl["fan_trigger_c"]: alerts.append({"severity": "critical", "title_si": f"අධික උෂ්ණත්වය ({st['temperature']}°C)", "title_en": f"High Temp ({st['temperature']}°C)", "detail_si": "උෂ්ණත්ව සීමාව ඉක්මවා ඇත. Fan තත්ත්වය පරීක්ෂා කරන්න.", "detail_en": "Above configured fan threshold; check actual relay state."})
         if not sc["water_sensor"]: alerts.append({"severity": "warning", "title_si": "ජල සෙන්සරය නැත", "title_en": "Water Sensor Not Set", "detail_si": "GPIO 35 සෙන්සරය නැත.", "detail_en": "GPIO 35 sensor missing."})
-        elif st["water_level"] < cl["water_min_pct"]: alerts.append({"severity": "critical", "title_si": f"තෙතමනය අඩුයි ({st['water_level']}%)", "title_en": f"Low Moisture ({st['water_level']}%)", "detail_si": "Water Pump ON කළා.", "detail_en": "Water Pump engaged."})
+        elif st["water_level"] is not None and st["water_level"] < cl["water_min_pct"]: alerts.append({"severity": "critical", "title_si": f"තෙතමනය අඩුයි ({st['water_level']}%)", "title_en": f"Low Moisture ({st['water_level']}%)", "detail_si": "තෙතමන සීමාවට වඩා අඩුයි. වාරිමාර්ග පරීක්ෂා කරන්න.", "detail_en": "Below configured moisture target; inspect irrigation."})
 
     return {**st, "greenhouse_id": gh_id, "growth_day": cy["active_day"], "planted_date": gh.get("planted_date"), "auto_pilot": bool(gh.get("auto_pilot", 1)), "autopilot_status": ap, "climate_plan": plan, "yield_forecast": yield_fc, "alerts": alerts}
 
@@ -610,7 +653,7 @@ def telemetry(gh_id: int, user=Depends(current_user)):
 def history(gh_id: int, limit: int = 30, user=Depends(current_user)):
     _owned_gh(gh_id, user["username"])
     c = _db(); rows = c.execute("SELECT timestamp, temperature, light_lux, water_level FROM telemetry_logs WHERE greenhouse_id=? ORDER BY id DESC LIMIT ?", (gh_id, limit)).fetchall(); c.close()
-    return {"history": [{"time": r["timestamp"][11:16], "temperature": r["temperature"], "light_lux": r["light_lux"], "water_level": r["water_level"]} for r in reversed(rows)]}
+    return {"history": [{"timestamp": r["timestamp"], "time": r["timestamp"][11:16], "temperature": r["temperature"], "light_lux": r["light_lux"], "water_level": r["water_level"]} for r in reversed(rows)]}
 
 @app.post("/api/v1/blocks/validate")
 def validate_ep(req: ValidateReq, user=Depends(current_user)): return validate_rule(req)
@@ -624,6 +667,7 @@ def get_rules(gh_id: int, user=Depends(current_user)):
 def add_rule(gh_id: int, req: RuleReq, user=Depends(current_user)):
     gh = _owned_gh(gh_id, user["username"])
     v = validate_rule(ValidateReq(crop=gh["crop"], growth_day=gh["growth_day"], sensor=req.sensor, operator=req.operator, threshold=req.threshold, device=req.device, action=req.action))
+    if v["verdict"] == "INCORRECT": raise HTTPException(400, "Rule rejected by validation")
     c = _db(); cur = c.execute("INSERT INTO rules (greenhouse_id, source, sensor, operator, threshold, unit, device, action, qos) VALUES (?,?,?,?,?,?,?,?,?)", (gh_id, req.source, req.sensor, req.operator, req.threshold, req.unit, req.device, req.action, req.qos))
     c.commit(); rid = cur.lastrowid; c.close()
     return {"ok": True, "rule_id": rid, "validation": v}
@@ -639,7 +683,8 @@ def set_relay(gh_id: int, cmd: RelayReq, user=Depends(current_user)):
     gh = _owned_gh(gh_id, user["username"])
     ch = RELAY_MAP.get(cmd.channel.strip().upper(), -1) if isinstance(cmd.channel, str) else cmd.channel
     if ch not in (0, 1, 2, 3): raise HTTPException(400, "Invalid relay")
-    lbl = CH_NAME[ch]; sent = _write_coil(gh["plc_ip"], ch, cmd.state)
+    if cmd.state and ch not in ENABLED_CHANNELS: raise HTTPException(409,"Output is reserved or not commissioned")
+    lbl = CH_NAME[ch]; sent = str(gh_id)==os.getenv("LIVE_GREENHOUSE_ID", "") and _write_coil(gh["plc_ip"], ch, cmd.state)
     if sent: manual_override_until[gh_id] = time.time() + 120
     log_task(f"Manual: {lbl} -> {'ON' if cmd.state else 'OFF'}", lbl, "Completed" if sent else "PLC Offline", gh_id)
     return {"ok": sent, "message_si": f"{lbl} {'ON' if cmd.state else 'OFF'} කළා" if sent else f"PLC සම්බන්ධ නැත ({gh['plc_ip']})", "message_en": f"{lbl} {'ON' if cmd.state else 'OFF'}" if sent else f"PLC Offline ({gh['plc_ip']})"}
@@ -647,34 +692,41 @@ def set_relay(gh_id: int, cmd: RelayReq, user=Depends(current_user)):
 @app.post("/api/v1/greenhouses/{gh_id}/plc/servo")
 def set_servo(gh_id: int, cmd: ServoReq, user=Depends(current_user)):
     gh = _owned_gh(gh_id, user["username"]); ang = max(0, min(90, cmd.angle))
-    sent = _write_servo(gh["plc_ip"], ang)
+    sent = str(gh_id)==os.getenv("LIVE_GREENHOUSE_ID", "") and _write_servo(gh["plc_ip"], ang)
     if sent: manual_override_until[gh_id] = time.time() + 120
     return {"ok": sent, "message_si": f"Shade Net {ang}°" if sent else f"PLC සම්බන්ධ නැත ({gh['plc_ip']})", "message_en": f"Shade {ang}°" if sent else f"PLC Offline ({gh['plc_ip']})"}
 
 @app.post("/api/v1/greenhouses/{gh_id}/voice")
 def voice(gh_id: int, req: VoiceReq, user=Depends(current_user)):
     gh = _owned_gh(gh_id, user["username"]); t = req.transcript.strip().lower()
-    want = not any(w in t for w in ("off", "stop", "වහන්න", "නවත්ත", "ඕෆ්"))
-    sent, act = False, None
-    if any(w in t for w in ("auto", "ස්වයංක්‍රීය")):
-        manual_override_until.pop(gh_id, None)
-        c = _db(); c.execute("UPDATE greenhouses SET auto_pilot=? WHERE id=?", (1 if want else 0, gh_id)); c.commit(); c.close()
-        act, sent = f"AI_AUTOPILOT->{'ON' if want else 'OFF'}", True
-    elif any(w in t for w in ("fan", "cool", "ෆෑන්", "පංකා")): act, sent = f"Y0_FAN->{'ON' if want else 'OFF'}", _write_coil(gh["plc_ip"], 0, want)
-    elif any(w in t for w in ("water", "pump", "වතුර", "ජල", "පොම්ප")): act, sent = f"Y1_PUMP->{'ON' if want else 'OFF'}", _write_coil(gh["plc_ip"], 1, want)
-    elif any(w in t for w in ("fert", "npk", "පොහොර")): act, sent = f"Y2_FERT->{'ON' if want else 'OFF'}", _write_coil(gh["plc_ip"], 2, want)
-    elif any(w in t for w in ("light", "lamp", "ලයිට්")): act, sent = f"Y3_AUX->{'ON' if want else 'OFF'}", _write_coil(gh["plc_ip"], 3, want)
-    elif any(w in t for w in ("shade", "net", "දැල", "සෙවණ")):
-        ang = 90 if any(w in t for w in ("close", "down", "වහ", "90")) else 0
-        act, sent = f"SERVO->{ang}°", _write_servo(gh["plc_ip"], ang)
-    else:
-        return {"ok": False, "message_si": f"'{req.transcript}' හඳුනාගත නොහැක.", "message_en": f"Unrecognized: '{req.transcript}'."}
-    if sent and not act.startswith("AI_AUTOPILOT"): manual_override_until[gh_id] = time.time() + 120
-    return {"ok": sent, "action": act, "message_si": f"ක්‍රියාත්මක කළා: {act}" if sent else f"PLC සම්බන්ධ නැත ({gh['plc_ip']})", "message_en": f"Executed: {act}" if sent else f"PLC offline ({gh['plc_ip']})"}
+    if not t or len(t)>500: raise HTTPException(400, "Invalid command")
+    if any(w in t for w in ("temperature", "status", "report", "how", "what", "උෂ්ණත්ව", "කොහොම", "කීයද")):
+        st = read_plc(gh["plc_ip"] if str(gh_id)==os.getenv("LIVE_GREENHOUSE_ID", "") else "unassigned")
+        msg = f"{gh['name']}: PLC {'online' if st['online'] else 'offline'}; temperature {st['temperature'] if st['temperature'] is not None else 'not connected'}; moisture {st['water_level'] if st['water_level'] is not None else 'not connected'}."
+        return {"ok": True, "message_en": msg, "message_si": msg}
+    on = bool(re.search(r"\b(on|start|enable)\b",t)) or any(x in t for x in ("ඔන්", "දාන්න", "සක්‍රීය"))
+    off = bool(re.search(r"\b(off|stop|disable)\b",t)) or any(x in t for x in ("ඕෆ්", "නවත්ත", "වහන්න"))
+    targets = [k for k,words in [(0,("fan","පංකා","ෆෑන්")),(1,("pump","water","වතුර","පොම්ප")),(2,("fert","පොහොර")),(3,("aux","light","ලයිට්"))] if any(w in t for w in words)]
+    if len(targets)==1 and on != off:
+        ch=targets[0]
+        return {"ok": True,"requires_confirmation":True,"channel":ch,"state":on,"message_en":f"Confirm {CH_NAME[ch]} {'ON' if on else 'OFF'}", "message_si":f"{CH_NAME[ch]} {'ON' if on else 'OFF'} තහවුරු කරන්න"}
+    # Unrestricted questions are advisory only; generated text cannot dispatch commands.
+    if os.getenv("GEMINI_API_KEY") and os.getenv("GEMINI_MODEL"):
+        try:
+            from google import genai
+            client=genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+            response=client.models.generate_content(model=os.environ["GEMINI_MODEL"], contents=f"Answer as a greenhouse advisory assistant. Do not claim to operate hardware. Crop: {gh['crop']}, day: {gh['growth_day']}. Request: {req.transcript}")
+            return {"ok":True,"message_en":response.text,"message_si":response.text}
+        except Exception: pass
+    return {"ok":False,"message_en":"Unsupported or ambiguous command. Specify one device and ON/OFF, or ask for temperature/status.","message_si":"එක් උපකරණයක් සහ ON/OFF පැහැදිලිව කියන්න."}
 
 @app.get("/api/v1/tasks/history")
 def tasks(greenhouse_id: Optional[int] = None, limit: int = 40, user=Depends(current_user)):
+    if greenhouse_id is not None: _owned_gh(greenhouse_id,user["username"])
     c = _db()
-    rows = c.execute("SELECT id, title, channel, status, created_at FROM task_history WHERE greenhouse_id IN (?,0) ORDER BY id DESC LIMIT ?" if greenhouse_id else "SELECT id, title, channel, status, created_at FROM task_history ORDER BY id DESC LIMIT ?", (greenhouse_id, limit) if greenhouse_id else (limit,)).fetchall()
+    rows = c.execute("SELECT t.* FROM task_history t JOIN greenhouses g ON t.greenhouse_id=g.id WHERE g.owner_username=? AND (? IS NULL OR g.id=?) ORDER BY t.id DESC LIMIT ?",(user["username"],greenhouse_id,greenhouse_id,max(1,min(limit,1000)))).fetchall()
     c.close()
     return {"tasks": [{"id": r["id"], "title": r["title"], "channel": r["channel"], "status": r["status"], "time": r["created_at"][-5:], "date": r["created_at"][:10]} for r in rows]}
+
+from portal_reports import install_reports
+install_reports(app, _db, _owned_gh, current_user, get_crop_plan, compute_yield_forecast, _fetch_enriched_rules)
