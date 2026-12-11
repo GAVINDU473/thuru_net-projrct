@@ -1,0 +1,14 @@
+Python syntax compilation: PASS (all root Python files).
+JavaScript/JSX TypeScript parser syntax check: PASS (7 source files, 0 syntax diagnostics). This is not an npm build.
+Offline FastAPI smoke test, copied original SQLite database, temporary test users, no physical/cloud calls, stub Modbus client:
+PASS registration and greenhouse creation
+PASS telemetry, reports, rules, telemetry history endpoints
+PASS anonymous reports rejected (401)
+PASS different user's reports rejected (404)
+PASS stock in/out and insufficient stock rejection
+PASS actual harvest, sales, expenses and net totals
+PASS 172800-second camera schedule default
+PASS different user's vision access rejected (404)
+PASS reserved relay ON blocked (409)
+PASS voice relay command requires confirmation
+NOT TESTED: actual npm/Vite build (dependency binaries unavailable in this runtime), browser behavior/theme visual review, actual Arduino compilation, hardware controls, live Modbus, Gemini, live camera scanning, all API paths, security audit, production deployment.

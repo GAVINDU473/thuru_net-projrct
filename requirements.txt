@@ -1,0 +1,14 @@
+fastapi
+uvicorn[standard]
+pydantic>=2,<3
+python-dotenv
+python-multipart
+pymodbus>=3,<4
+pandas
+numpy
+scikit-learn
+joblib
+opencv-python-headless
+requests
+google-genai
+httpx
