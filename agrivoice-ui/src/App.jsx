@@ -1,9 +1,9 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState, useRef } from "react";
 import {
   Leaf, LayoutDashboard, BarChart3, Sliders, ClipboardList, Plus, LogOut,
   Droplets, Thermometer, Sun, Mic, MicOff, Send, Fan, Zap, Sparkles,
   Wifi, WifiOff, AlertTriangle, CheckCircle2, Download, Gauge, Trash2,
-  TrendingUp, Activity, Bot, Calendar, RefreshCw, Power, Bug
+  TrendingUp, Activity, Bot, Calendar, RefreshCw, Power, Bug, Moon, Eye, EyeOff, ArrowRight, Globe
 } from "lucide-react";
 import {
   ResponsiveContainer, AreaChart, Area, BarChart, Bar,
@@ -13,23 +13,50 @@ import { api } from "./services/api";
 import BlockCodingIDE from "./components/BlockCodingIDE";
 import VisionZonePanel from "./components/VisionZonePanel";
 import DiseaseMapPanel from "./components/DiseaseMapPanel";
+import { ReportsPanel, CropPanel, VisionSchedule, NetworkPanel, Panel } from "./components/PortalPages";
+import "./portal.css";
+import { WorkspaceNav, OverviewHero, DashboardOverview } from "./components/GreenishOverview";
+import "./greenish.css";
+import { CropPicker, LayoutEditor, Credit } from "./components/WorkspaceSetup";
+import "./workspace-setup.css";
 
-const todayISO = () => new Date().toISOString().slice(0, 10);
+const todayISO = () => new Date().toLocaleDateString("en-CA");
 const daysSince = (isoDate) => {
   if (!isoDate) return 1;
   return Math.max(1, Math.floor((new Date().setHours(0, 0, 0, 0) - new Date(isoDate).setHours(0, 0, 0, 0)) / 86400000) + 1);
 };
 
+function Preferences({lang,setLang,theme,changeTheme,t,inverse=false}) {
+  return <div className={`tn-preferences ${inverse ? "tn-preferences-inverse" : ""}`}>
+    <label className="tn-language" title={t("භාෂාව", "Language")}>
+      <Globe size={17} aria-hidden="true" />
+      <select aria-label={t("භාෂාව තෝරන්න", "Select language")} value={lang} onChange={e=>setLang(e.target.value)}>
+        <option value="en" lang="en">English</option><option value="si" lang="si">සිංහල</option>
+      </select>
+    </label>
+    <button type="button" role="switch" aria-checked={theme==="dark"} aria-label={t("අඳුරු තේමාව", "Dark theme")} title={theme==="dark"?t("ආලෝක තේමාව", "Switch to light theme"):t("අඳුරු තේමාව", "Switch to dark theme")} onClick={changeTheme} className={`tn-theme-switch ${theme==="dark"?"is-dark":""}`}>
+      <Sun size={17} aria-hidden="true"/><Moon size={17} aria-hidden="true"/><span className="tn-theme-thumb" aria-hidden="true"/>
+    </button>
+  </div>;
+}
+
 export default function App() {
   const [user, setUser] = useState(() => { const s = localStorage.getItem("thurunet_user"); return s ? JSON.parse(s) : null; });
   const [authMode, setAuthMode] = useState("login");
-  const [authForm, setAuthForm] = useState({ username: "gavindu", full_name: "", password: "" });
+  const [authForm, setAuthForm] = useState({ username: "", full_name: "", password: "" });
   const [authErr, setAuthErr] = useState("");
 
-  const [lang, setLang] = useState("both");
-  const t = useCallback((si, en) => (lang === "en" ? en : lang === "si" ? si : `${si} / ${en}`), [lang]);
+  const [lang, setLang] = useState(() => localStorage.getItem("thurunet_language") === "si" ? "si" : "en");
+  const t = useCallback((si, en) => (lang === "si" ? (si ?? en) : (en ?? si)), [lang]);
+  const [showPassword,setShowPassword] = useState(false);
+  const [authBusy,setAuthBusy] = useState(false);
+  useEffect(()=>{document.documentElement.lang=lang;localStorage.setItem("thurunet_language",lang)},[lang]);
 
   const [tab, setTab] = useState("dashboard");
+  const [theme,setTheme]=useState(()=>localStorage.getItem("thurunet_theme")==="dark"?"dark":"light");
+  const [setupErr,setSetupErr]=useState("");
+  useEffect(()=>{document.documentElement.dataset.theme=theme;localStorage.setItem("thurunet_theme",theme)},[theme]);
+  const changeTheme=()=>setTheme(v=>v==="dark"?"light":"dark");
   const [crops, setCrops] = useState([]);
   const [ghs, setGhs] = useState([]);
   const [ghLoaded, setGhLoaded] = useState(false);
@@ -38,7 +65,7 @@ export default function App() {
   const [creating, setCreating] = useState(false);
   const [newGh, setNewGh] = useState({
     name: "Greenhouse 01", location: "Kandy, Sri Lanka", plc_ip: "192.168.1.150",
-    crop: "Strawberry", planted_date: todayISO(), plant_count: 200, auto_pilot: true,
+    crop: "Strawberry", planted_date: todayISO(), plant_count: 200, auto_pilot: false,
   });
 
   const [tel, setTel] = useState(null);
@@ -55,21 +82,25 @@ export default function App() {
   const [voiceRes, setVoiceRes] = useState(null);
 
   const gh = ghs.find((g) => g.id === ghId) || ghs[0] || null;
+  const activeRef=useRef(null);activeRef.current=`${user?.username}:${gh?.id}`;
 
   const logout = () => {
     localStorage.removeItem("thurunet_token"); localStorage.removeItem("thurunet_user");
-    setUser(null); setGhs([]); setTel(null); setGhLoaded(false);
+    setUser(null); setGhs([]); setTel(null); setGhLoaded(false); setGhId(null); setTab("dashboard"); setHist([]);setTowers([]);setRules([]);setTasks([]);setDiseaseAlerts([]);setVoiceRes(null);
   };
 
   const submitAuth = async (e) => {
-    e.preventDefault(); setAuthErr("");
-    const res = authMode === "login"
-      ? await api.login(authForm.username, authForm.password)
-      : await api.register(authForm.username, authForm.full_name, authForm.password);
-    if (!res.ok) return setAuthErr(res.error);
-    localStorage.setItem("thurunet_token", res.data.token);
-    localStorage.setItem("thurunet_user", JSON.stringify(res.data.user));
-    setUser(res.data.user);
+    e.preventDefault(); if(authBusy)return; setAuthErr("");setAuthBusy(true);
+    try {
+      const res = authMode === "login"
+        ? await api.login(authForm.username, authForm.password)
+        : await api.register(authForm.username, authForm.full_name, authForm.password);
+      if (!res.ok) {setAuthErr(typeof res.error === "string"?res.error:t("ඇතුළත් කළ තොරතුරු පරීක්ෂා කරන්න.","Please check your details."));return;}
+      localStorage.setItem("thurunet_token", res.data.token);
+      localStorage.setItem("thurunet_user", JSON.stringify(res.data.user));
+      setTab("dashboard");setShowPassword(false);setAuthForm({username:"",full_name:"",password:""});setUser(res.data.user);
+    } catch {setAuthErr(t("සේවාදායකය හා සම්බන්ධ විය නොහැක. නැවත උත්සාහ කරන්න.","Could not reach the server. Please try again."));}
+    finally {setAuthBusy(false);}
   };
 
   const loadInit = useCallback(async () => {
@@ -94,10 +125,12 @@ export default function App() {
 
   const syncGh = useCallback(async () => {
     if (!user || !gh) return;
+    const requestKey=activeRef.current;
     const [tR, hR, rR, kR, vR] = await Promise.all([
       api.getTelemetry(gh.id), api.getHistory(gh.id), api.getRules(gh.id), api.getTasks(gh.id), api.getVisionZones(gh.id),
     ]);
-    if (tR.ok) setTel(tR.data);
+    if(requestKey!==activeRef.current)return;
+    if (tR.ok) setTel(tR.data); else setTel(null);
     if (hR.ok) setHist(hR.data.history || []);
     if (rR.ok) setRules(rR.data.rules || []);
     if (kR.ok) setTasks(kR.data.tasks || []);
@@ -116,12 +149,13 @@ export default function App() {
 
   const addGh = async (e) => {
     e.preventDefault(); setCreating(true);
-    const res = await api.createGreenhouse({ ...newGh, plant_count: Number(newGh.plant_count), growth_day: daysSince(newGh.planted_date), auto_pilot: true });
+    const res = await api.createGreenhouse({ ...newGh, plant_count: Number(newGh.plant_count), growth_day: daysSince(newGh.planted_date), auto_pilot: false });
     setCreating(false);
-    if (res.ok) { setModal(false); await loadInit(); setGhId(res.data.greenhouse.id); }
+    if (!res.ok) {setSetupErr(typeof res.error==="string"?res.error:"Invalid greenhouse details");return;}
+    if (res.ok) { setModal(false);setSetupErr(""); await loadInit(); setGhId(res.data.greenhouse.id);setTab("dashboard"); }
   };
 
-  const deleteGh = async (id) => { await api.deleteGreenhouse(id); setGhId(null); await loadInit(); };
+  const deleteGh = async (id) => { if(!window.confirm("Remove this greenhouse? Historical data will no longer be accessible."))return; await api.deleteGreenhouse(id); setGhId(null); await loadInit(); };
   const toggleAutoPilot = async () => { if (!gh) return; setSyncingAuto(true); await api.setAutoPilot(gh.id, !(tel?.auto_pilot ?? gh.auto_pilot)); await syncGh(); setSyncingAuto(false); };
   const forceSync = async () => { if (!gh) return; setSyncingAuto(true); await api.syncEnvironmentNow(gh.id); await syncGh(); setSyncingAuto(false); };
 
@@ -141,46 +175,55 @@ export default function App() {
 
   const runVoice = async (txt) => {
     if (!gh || !txt.trim()) return;
+    const requestKey=activeRef.current;
     const res = await api.sendVoice(gh.id, txt.trim());
+    if(requestKey!==activeRef.current)return;
     setVoiceRes(res.ok ? res.data : { ok: false, message_si: res.error, message_en: res.error });
     syncGh();
   };
+  const confirmVoice=async()=>{if(!voiceRes?.requires_confirmation||!gh)return;const r=await api.setRelay(gh.id,voiceRes.channel,voiceRes.state);setVoiceRes(r.ok?r.data:{ok:false,message_en:r.error,message_si:r.error});syncGh()};
 
   const startMic = () => {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) return setVoiceRes({ ok: false, message_si: "Mic සහාය නැත — කොටුවේ ටයිප් කර යවන්න.", message_en: "Type below." });
     const rec = new SR(); rec.lang = lang === "en" ? "en-US" : "si-LK";
     rec.onstart = () => setListening(true); rec.onend = () => setListening(false);
-    rec.onresult = (e) => { const s = e.results[0][0].transcript; setVoiceTxt(s); runVoice(s); };
+    rec.onresult = (e) => { const s = e.results[0][0].transcript; setVoiceTxt(s); };
+    rec.onerror=()=>{setListening(false);setVoiceRes({ok:false,message_en:"Speech recognition unavailable. Type your command.",message_si:"Command එක type කරන්න."})};
     rec.start();
   };
 
   const exportCSV = () => {
-    const csv = "ID,Title,Channel,Status,Date,Time\n" + tasks.map((x) => `${x.id},"${x.title}",${x.channel},${x.status},${x.date},${x.time}`).join("\n");
+    const csv = "ID,Title,Channel,Status,Date,Time\n" + tasks.map((x) => [x.id,x.title,x.channel,x.status,x.date,x.time].map(v=>'"'+String(v??'').replace(/^[=+\-@\t\r]/,"'$&").replaceAll('"','""')+'"').join(',')).join("\n");
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" })); a.download = "thurunet_history.csv"; a.click();
   };
 
   // --- LOGIN ---
   if (!user) {
+    const registering=authMode === "register";
     return (
-      <div className="min-h-screen flex items-center justify-center p-4 bg-[#DCE3DF]">
-        <div className="w-full max-w-md bg-white rounded-[2rem] shadow-2xl overflow-hidden">
-          <div className="greenish-hero text-white p-8 text-center">
-            <div className="w-12 h-12 rounded-2xl bg-[#FBC943] text-[#142921] mx-auto flex items-center justify-center mb-3"><Leaf className="w-7 h-7" /></div>
-            <h1 className="text-2xl font-extrabold">ThuruNet • තුරුනෙට්</h1>
-            <p className="text-xs text-white/80 mt-1">Autonomous AI Smart Greenhouse & Disease Map</p>
-          </div>
-          <form onSubmit={submitAuth} className="p-7 space-y-4">
-            <div className="flex bg-[#F3F6F4] p-1 rounded-full">
-              <button type="button" onClick={() => setAuthMode("login")} className={`flex-1 py-2 rounded-full text-xs font-bold ${authMode === "login" ? "bg-[#1B4332] text-white" : "text-[#5E7368]"}`}>පිවිසෙන්න / Login</button>
-              <button type="button" onClick={() => setAuthMode("register")} className={`flex-1 py-2 rounded-full text-xs font-bold ${authMode === "register" ? "bg-[#1B4332] text-white" : "text-[#5E7368]"}`}>ලියාපදිංචිය / Register</button>
+      <div className="tn-auth-page">
+        <div className="tn-auth-shell">
+          <aside className="tn-auth-brand">
+            <div className="tn-auth-logo"><Leaf size={28}/><span>ThurNet</span></div>
+            <div className="tn-auth-illustration" aria-hidden="true">
+              <svg viewBox="0 0 340 230" fill="none"><circle cx="171" cy="112" r="96" fill="#fff" opacity=".07"/><path d="M40 195H300M70 195V89L170 30L270 89V195M70 89H270M170 30V195M120 60V89M220 60V89" stroke="#d9f4dc" strokeWidth="2" strokeLinecap="round"/><path d="M92 173H144V193H92zM196 173H248V193H196z" fill="#b9d898" opacity=".85"/><path d="M118 173v-49M118 148c-25 0-26-25-26-25 22 0 26 16 26 25ZM118 158c25 0 26-25 26-25-22 0-26 16-26 25ZM222 173v-49M222 148c-25 0-26-25-26-25 22 0 26 16 26 25ZM222 158c25 0 26-25 26-25-22 0-26 16-26 25Z" stroke="#c9e5a5" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/><circle cx="170" cy="106" r="9" fill="#fbc943"/><path d="M155 106h30M170 91v30" stroke="#fbc943" strokeWidth="2" strokeLinecap="round"/></svg>
             </div>
-            {authErr && <div className="p-3 rounded-2xl bg-red-50 text-red-700 text-xs font-semibold">{authErr}</div>}
-            <input required value={authForm.username} onChange={(e) => setAuthForm({ ...authForm, username: e.target.value })} placeholder="Username (gavindu)" className="w-full px-4 py-2.5 rounded-2xl bg-[#F3F6F4] border text-sm" />
-            {authMode === "register" && <input required value={authForm.full_name} onChange={(e) => setAuthForm({ ...authForm, full_name: e.target.value })} placeholder="Full Name / සම්පූර්ණ නම" className="w-full px-4 py-2.5 rounded-2xl bg-[#F3F6F4] border text-sm" />}
-            <input required type="password" value={authForm.password} onChange={(e) => setAuthForm({ ...authForm, password: e.target.value })} placeholder="Password" className="w-full px-4 py-2.5 rounded-2xl bg-[#F3F6F4] border text-sm" />
-            <button type="submit" className="w-full py-3 rounded-full bg-[#1B4332] text-white font-bold text-sm">{authMode === "login" ? "පිවිසෙන්න / Sign In" : "ගිණුම සාදන්න / Register"}</button>
-          </form>
+            <div><p className="tn-auth-eyebrow">{t("බුද්ධිමත් වගා කළමනාකරණය", "SMART GREENHOUSE MANAGEMENT")}</p><h1>{t("ඔබේ වගාව. ඔබේ පාලනය.","Grow smarter. Stay in control.")}</h1><p>{t("ඔබේ හරිතාගාරය එක් තැනකින් නිරීක්ෂණය කරන්න, කළමනාකරණය කරන්න සහ ස්වයංක්‍රීය කරන්න.","Monitor, manage and automate your greenhouse in one connected workspace.")}</p></div>
+          </aside>
+          <section className="tn-auth-content">
+            <div className="tn-auth-top"><span className="tn-mobile-brand"><Leaf size={20}/> ThurNet</span><Preferences {...{lang,setLang,theme,changeTheme,t}}/></div>
+            <div className="tn-auth-heading"><p>{t("ඔබේ හරිතාගාර කළමනාකරණ පද්ධතිය", "YOUR GREENHOUSE WORKSPACE")}</p><h2>{registering?t("ගිණුමක් සාදන්න","Create your account"):t("නැවත සාදරයෙන් පිළිගනිමු","Welcome back")}</h2><span>{registering?t("ආරම්භ කිරීමට ඔබගේ තොරතුරු ඇතුළත් කරන්න.","Enter your details to get started."):t("ඔබේ හරිතාගාරයට පිවිසෙන්න.","Sign in to your greenhouse dashboard.")}</span></div>
+            <form onSubmit={submitAuth} className="tn-auth-form">
+              {authErr&&<div role="alert" className="tn-auth-error">{authErr}</div>}
+              {registering&&<label htmlFor="tn-name">{t("සම්පූර්ණ නම","Full name")}<input id="tn-name" required minLength={2} autoComplete="name" value={authForm.full_name} onChange={e=>setAuthForm({...authForm,full_name:e.target.value})} placeholder={t("ඔබගේ නම","Your full name")}/></label>}
+              <label htmlFor="tn-username">{t("පරිශීලක නාමය","Username")}<input id="tn-username" required autoComplete="username" minLength={registering?3:undefined} value={authForm.username} onChange={e=>setAuthForm({...authForm,username:e.target.value})} placeholder={t("පරිශීලක නාමය ඇතුළත් කරන්න","Enter your username")}/></label>
+              <label htmlFor="tn-password">{t("මුරපදය","Password")}<div className="tn-password-wrap"><input id="tn-password" required type={showPassword?"text":"password"} autoComplete={registering?"new-password":"current-password"} minLength={registering?4:undefined} value={authForm.password} onChange={e=>setAuthForm({...authForm,password:e.target.value})} placeholder={t("මුරපදය ඇතුළත් කරන්න","Enter your password")}/><button type="button" aria-label={showPassword?t("මුරපදය සඟවන්න","Hide password"):t("මුරපදය පෙන්වන්න","Show password")} onClick={()=>setShowPassword(v=>!v)}>{showPassword?<EyeOff size={19}/>:<Eye size={19}/>}</button></div></label>
+              <button type="submit" className="tn-auth-submit" disabled={authBusy}>{authBusy?t("කරුණාකර රැඳී සිටින්න…","Signing in…"):registering?t("ගිණුම සාදන්න","Create account"):t("පිවිසෙන්න","Sign in")}<ArrowRight size={19}/></button>
+            </form>
+            <p className="tn-auth-alternate">{registering?t("දැනටමත් ගිණුමක් තිබේද?","Already have an account?"):t("ගිණුමක් නැද්ද?","Don't have an account?")} <button type="button" onClick={()=>{setAuthMode(registering?"login":"register");setAuthErr("");setShowPassword(false)}} disabled={authBusy}>{registering?t("පිවිසෙන්න","Sign in"):t("ලියාපදිංචි වන්න","Create account")}</button></p>
+            <Credit t={t}/>
+          </section>
         </div>
       </div>
     );
@@ -193,27 +236,31 @@ export default function App() {
         <div className="w-full max-w-lg bg-white rounded-[2rem] shadow-2xl overflow-hidden">
           <div className="greenish-hero text-white p-7">
             <div className="flex justify-between items-center mb-3">
-              <div className="flex items-center gap-2"><div className="w-9 h-9 rounded-xl bg-[#FBC943] text-[#142921] flex items-center justify-center"><Leaf className="w-5 h-5" /></div><span className="text-lg font-extrabold">ThuruNet • තුරුනෙට්</span></div>
-              <button onClick={logout} className="px-3 py-1 rounded-full bg-white/15 text-xs font-bold">Logout</button>
+              <div className="flex items-center gap-2"><div className="w-9 h-9 rounded-xl bg-[#FBC943] text-[#142921] flex items-center justify-center"><Leaf className="w-5 h-5" /></div><span className="text-lg font-extrabold">ThurNet</span></div>
+              <button onClick={logout} className="px-3 py-1 rounded-full bg-white/15 text-xs font-bold">{t("ඉවත් වන්න","Sign out")}</button>
             </div>
-            <h2 className="text-2xl font-extrabold">ආයුබෝවන් {user.full_name}! / Welcome</h2>
-            <p className="text-xs text-emerald-100 mt-1">බෝගය සහ සිටුවූ දිනය ඇතුළත් කළ සැණින් AI Auto-Pilot හරිතාගාරයේ පරිසරය ස්වයංක්‍රීයව සකස් කරයි.</p>
+            <h2 className="text-2xl font-extrabold">{t("ආයුබෝවන්","Welcome")}, {user.full_name}!</h2>
+            <p className="text-xs text-emerald-100 mt-1">{t("බෝගය සහ සිටුවූ දිනය තෝරන්න. ස්වයංක්‍රීය පාලනය සක්‍රීය කිරීමට පෙර ඉලක්ක පරීක්ෂා කරන්න.","Choose crop and planting date. Review the suggested climate targets before enabling automation.")}</p>
           </div>
-          <form onSubmit={addGh} className="p-7 space-y-4 text-xs">
+          <form onSubmit={addGh} className="p-7 space-y-4 text-sm tn-setup-form">
+            <div className="flex justify-end"><Preferences {...{lang,setLang,theme,changeTheme,t}}/></div>
+            {setupErr&&<p className="tn-error">{setupErr}</p>}
+            <label>{t("වගා දිනය","Growth day")}<input type="number" min="1" max="36500" value={daysSince(newGh.planted_date)} onChange={e=>{let d=new Date();d.setDate(d.getDate()-Math.max(0,Number(e.target.value)-1));setNewGh({...newGh,planted_date:d.toLocaleDateString("en-CA")})}}/></label>
             <div className="grid grid-cols-2 gap-3">
-              <div><label className="font-bold block mb-1">බෝගය / Crop</label><input list="onb-c" required value={newGh.crop} onChange={(e) => setNewGh({ ...newGh, crop: e.target.value })} className="w-full px-3.5 py-2.5 rounded-xl bg-[#F3F6F4] border font-semibold" /><datalist id="onb-c">{crops.map((c) => <option key={c.name} value={c.name}>{c.name} ({c.best_country})</option>)}</datalist></div>
-              <div><label className="font-bold block mb-1 flex items-center gap-1"><Calendar className="w-3.5 h-3.5 text-[#2D6A4F]" /> සිටුවූ දිනය / Planted</label><input type="date" max={todayISO()} required value={newGh.planted_date} onChange={(e) => setNewGh({ ...newGh, planted_date: e.target.value })} className="w-full px-3.5 py-2.5 rounded-xl bg-[#F3F6F4] border font-semibold" /></div>
+              <CropPicker crops={crops} value={newGh.crop} onChange={crop=>setNewGh(old=>({...old,crop}))} t={t}/>
+              <div><label className="font-bold block mb-1 flex items-center gap-1"><Calendar className="w-3.5 h-3.5 text-[#2D6A4F]" /> {t("සිටුවූ දිනය","Planting date")}</label><input type="date" max={todayISO()} required value={newGh.planted_date} onChange={(e) => setNewGh({ ...newGh, planted_date: e.target.value })} className="w-full px-3.5 py-2.5 rounded-xl bg-[#F3F6F4] border font-semibold" /></div>
             </div>
             <div className="grid grid-cols-2 gap-3">
-              <input required value={newGh.name} onChange={(e) => setNewGh({ ...newGh, name: e.target.value })} placeholder="Greenhouse Name" className="px-3.5 py-2.5 rounded-xl bg-[#F3F6F4] border" />
-              <input type="number" min="1" required value={newGh.plant_count} onChange={(e) => setNewGh({ ...newGh, plant_count: e.target.value })} placeholder="Plant Count" className="px-3.5 py-2.5 rounded-xl bg-[#F3F6F4] border" />
+              <input required value={newGh.name} onChange={(e) => setNewGh({ ...newGh, name: e.target.value })} placeholder={t("හරිතාගාරයේ නම","Greenhouse Name")} className="px-3.5 py-2.5 rounded-xl bg-[#F3F6F4] border" />
+              <input type="number" min="1" required value={newGh.plant_count} onChange={(e) => setNewGh({ ...newGh, plant_count: e.target.value })} placeholder={t("පැළ ගණන","Plant Count")} className="px-3.5 py-2.5 rounded-xl bg-[#F3F6F4] border" />
             </div>
             <div className="grid grid-cols-2 gap-3">
-              <input required value={newGh.plc_ip} onChange={(e) => setNewGh({ ...newGh, plc_ip: e.target.value })} placeholder="ESP32 PLC IP" className="px-3.5 py-2.5 rounded-xl bg-[#F3F6F4] border font-mono" />
-              <input required value={newGh.location} onChange={(e) => setNewGh({ ...newGh, location: e.target.value })} placeholder="Location" className="px-3.5 py-2.5 rounded-xl bg-[#F3F6F4] border" />
+              <input required value={newGh.plc_ip} onChange={(e) => setNewGh({ ...newGh, plc_ip: e.target.value })} placeholder={t("ESP32 PLC IP ලිපිනය","ESP32 PLC IP")} className="px-3.5 py-2.5 rounded-xl bg-[#F3F6F4] border font-mono" />
+              <input required value={newGh.location} onChange={(e) => setNewGh({ ...newGh, location: e.target.value })} placeholder={t("ස්ථානය","Location")} className="px-3.5 py-2.5 rounded-xl bg-[#F3F6F4] border" />
             </div>
-            <button type="submit" disabled={creating} className="w-full py-3.5 rounded-full bg-[#1B4332] text-white font-extrabold text-sm flex items-center justify-center gap-2"><Bot className="w-5 h-5 text-[#FBC943]" />{creating ? "..." : "AI Auto-Pilot ආරම්භ කරන්න / Launch"}</button>
+            <button type="submit" disabled={creating} className="w-full py-3.5 rounded-full bg-[#1B4332] text-white font-extrabold text-sm flex items-center justify-center gap-2"><Bot className="w-5 h-5 text-[#FBC943]" />{creating ? "..." : t("හරිතාගාරය සාදන්න","Create greenhouse")}</button>
           </form>
+          <Credit t={t}/>
         </div>
       </div>
     );
@@ -221,98 +268,35 @@ export default function App() {
 
   const plan = tel?.climate_plan || gh?.climate_plan;
   const fert = plan?.fertigation, cl = plan?.climate, yf = tel?.yield_forecast, ap = tel?.autopilot_status;
-  const autoPilotOn = tel?.auto_pilot ?? gh?.auto_pilot ?? true, online = Boolean(tel?.online), sc = tel?.sensors_connected || {}, alerts = tel?.alerts || [];
+  const autoPilotOn = tel?.auto_pilot ?? gh?.auto_pilot ?? false, online = Boolean(tel?.online), sc = tel?.sensors_connected || {}, alerts = tel?.alerts || [];
   const tempRule = rules.find((r) => r.sensor.toLowerCase().includes("temp"));
   const waterRule = rules.find((r) => r.sensor.toLowerCase().includes("water") || r.sensor.toLowerCase().includes("soil"));
   const lightRule = rules.find((r) => r.sensor.toLowerCase().includes("light"));
   const conditionChartData = cl ? [
-    { name: t("උෂ්ණත්වය °C", "Temp °C"), Optimal: cl.temp_max_c, RuleTrigger: tempRule ? Number(tempRule.threshold) : cl.fan_trigger_c, Live: tel?.temperature ?? 0 },
-    { name: t("ජලය %", "Water %"), Optimal: cl.water_min_pct, RuleTrigger: waterRule ? Number(waterRule.threshold) : cl.water_min_pct, Live: tel?.water_level ?? 0 },
-    { name: t("ආලෝකය kLx", "Light kLx"), Optimal: +(cl.shade_trigger_lux / 1000).toFixed(1), RuleTrigger: lightRule ? +(Number(lightRule.threshold) / 1000).toFixed(1) : +(cl.shade_trigger_lux / 1000).toFixed(1), Live: tel?.light_lux != null ? +(tel.light_lux / 1000).toFixed(1) : 0 },
+    { name: t("උෂ්ණත්වය °C", "Temp °C"), Optimal: cl.temp_max_c, RuleTrigger: tempRule ? Number(tempRule.threshold) : cl.fan_trigger_c, Live: tel?.temperature ?? null },
+    { name: t("ජලය %", "Water %"), Optimal: cl.water_min_pct, RuleTrigger: waterRule ? Number(waterRule.threshold) : cl.water_min_pct, Live: tel?.water_level ?? null },
+    { name: t("ආලෝකය kLx", "Light kLx"), Optimal: +(cl.shade_trigger_lux / 1000).toFixed(1), RuleTrigger: lightRule ? +(Number(lightRule.threshold) / 1000).toFixed(1) : +(cl.shade_trigger_lux / 1000).toFixed(1), Live: tel?.light_lux != null ? +(tel.light_lux / 1000).toFixed(1) : null },
   ] : [];
 
   return (
-    <div className="min-h-screen p-3 sm:p-6 flex justify-center">
-      <div className="w-full max-w-[1380px] bg-[#F3F6F4] rounded-[2rem] shadow-2xl overflow-hidden border border-white/70">
+    <div className="gn-page">
+      <div className="gn-shell">
         {/* HERO */}
-        <header className="greenish-hero text-white px-5 sm:px-8 pt-5 pb-24 rounded-b-[2.5rem]">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-[#FBC943] text-[#142921] flex items-center justify-center shadow"><Leaf className="w-5 h-5" /></div>
-              <div>
-                <span className="text-xl font-extrabold tracking-tight">{lang === "si" ? "තුරුනෙට්" : "ThuruNet"}</span>
-                {lang === "both" && <span className="ml-2 text-xs font-bold bg-white/15 px-2.5 py-0.5 rounded-full">තුරුනෙට්</span>}
-              </div>
-            </div>
-
-            <nav className="flex flex-wrap gap-1">
-              {[
-                { id: "dashboard", l: t("ඩෑෂ්බෝඩ්", "Dashboard"), i: LayoutDashboard },
-                { id: "disease", l: t("ලෙඩ රෝග & මැප්", "Disease AI"), i: Bug, badge: diseaseAlerts.length },
-                { id: "analytics", l: t("ප්‍රස්තාර", "Charts"), i: BarChart3 },
-                { id: "cameras", l: t("කැමරා 6", "Cameras"), i: Sliders },
-                { id: "history", l: t("ඉතිහාසය", "History"), i: ClipboardList },
-              ].map((n) => {
-                const I = n.i;
-                return (
-                  <button key={n.id} onClick={() => setTab(n.id)} className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-bold transition ${tab === n.id ? "bg-white/15 text-[#FBC943]" : "text-white/80 hover:bg-white/10"}`}>
-                    <I className="w-4 h-4" /> {n.l}
-                    {n.badge > 0 && <span className="px-1.5 py-0.2 rounded-full bg-red-500 text-white text-[10px] font-black">{n.badge}</span>}
-                  </button>
-                );
-              })}
-            </nav>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <span className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-bold ${online ? "bg-emerald-400/25 text-emerald-100" : "bg-red-500/30 text-red-100"}`}>
-                {online ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
-                {online ? t("PLC සම්බන්ධයි", "PLC Online") : t("PLC සම්බන්ධ නැත", "PLC Offline")}
-              </span>
-              <div className="flex bg-white/15 p-0.5 rounded-full text-[11px] font-bold">
-                {[{ id: "both", l: "සිං+EN" }, { id: "si", l: "සිං" }, { id: "en", l: "EN" }].map((b) => (
-                  <button key={b.id} onClick={() => setLang(b.id)} className={`px-2.5 py-1 rounded-full ${lang === b.id ? "bg-[#FBC943] text-[#142921]" : "text-white/85"}`}>{b.l}</button>
-                ))}
-              </div>
-              <button onClick={() => setModal(true)} className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full bg-[#FBC943] text-[#142921] text-xs font-extrabold shadow"><Plus className="w-3.5 h-3.5" /> {t("හරිතාගාරයක්", "Add GH")}</button>
-              <button onClick={logout} className="p-2 rounded-full bg-white/15 hover:bg-red-500/40"><LogOut className="w-4 h-4" /></button>
-            </div>
+        <header className={`gn-header ${tab==="dashboard"?"gn-header-overview":""}`}>
+          <div className="gn-topbar">
+            <button className="gn-brand" onClick={()=>setTab("dashboard")}><Leaf size={23}/><span>ThurNet</span></button>
+            <WorkspaceNav {...{tab,setTab,t}}/>
+            <div className="gn-top-actions"><Preferences {...{lang,setLang,theme,changeTheme,t}} inverse/><button className="gn-profile" onClick={()=>setTab("settings")} title={user.full_name||user.username} aria-label={t("ගිණුම","Account settings")}>{(user.full_name||user.username||"U").slice(0,1).toUpperCase()}</button><button className="gn-signout" onClick={logout} aria-label={t("ඉවත් වන්න","Sign out")} title={t("ඉවත් වන්න","Sign out")}><LogOut size={17}/></button></div>
           </div>
-
-          <div className="mt-4 flex flex-wrap items-center gap-2">
-            {ghs.map((g) => (
-              <div key={g.id} className={`inline-flex items-center rounded-full text-xs font-bold overflow-hidden ${gh?.id === g.id ? "bg-white text-[#142921] shadow" : "bg-white/10 text-white/90"}`}>
-                <button onClick={() => setGhId(g.id)} className="px-3.5 py-1.5">{g.name} • {g.crop} ({t(`දින ${g.growth_day}`, `Day ${g.growth_day}`)})</button>
-                <button onClick={() => deleteGh(g.id)} className="pr-2.5 pl-1 py-1.5 opacity-60 hover:opacity-100 hover:text-red-600"><Trash2 className="w-3.5 h-3.5" /></button>
-              </div>
-            ))}
-          </div>
-
-          <div className="mt-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
-            <div className="lg:col-span-7">
-              <h1 className="text-3xl font-semibold">{gh ? gh.name : "ThuruNet"}</h1>
-              {plan && <p className="text-xs text-emerald-100 mt-1">{t("අනුකරණ දේශගුණය:", "Emulating:")} <b>{plan.emulated_country}</b> • {plan.crop} ({plan.growth_stage}, {t(`දින ${plan.growth_day}`, `Day ${plan.growth_day}`)})</p>}
-              <div className="mt-5 flex flex-wrap gap-7">
-                <div><p className="text-xs text-white/75 flex items-center gap-1"><Thermometer className="w-3.5 h-3.5 text-[#FBC943]" /> {t("උෂ්ණත්වය", "Temperature")}</p><p className="text-2xl font-bold mt-1">{tel?.temperature != null ? `${tel.temperature}°C` : <span className="text-sm text-amber-200">{t("සම්බන්ධ කර නැත", "Not Connected")}</span>}</p></div>
-                <div><p className="text-xs text-white/75 flex items-center gap-1"><Droplets className="w-3.5 h-3.5 text-[#FBC943]" /> {t("ජලය / තෙතමනය", "Water / Moisture")}</p><p className="text-2xl font-bold mt-1">{tel?.water_level != null ? `${tel.water_level}%` : <span className="text-sm text-amber-200">{t("සම්බන්ධ කර නැත", "Not Connected")}</span>}</p></div>
-                <div><p className="text-xs text-white/75 flex items-center gap-1"><Sun className="w-3.5 h-3.5 text-[#FBC943]" /> {t("ආලෝකය", "Light")}</p><p className="text-2xl font-bold mt-1">{tel?.light_lux != null ? `${tel.light_lux} Lux` : <span className="text-sm text-amber-200">{t("සම්බන්ධ කර නැත", "Not Connected")}</span>}</p></div>
-              </div>
-            </div>
-
-            <div className="lg:col-span-5 bg-white/10 backdrop-blur-md border border-white/20 rounded-3xl p-4">
-              <div className="flex justify-between text-xs mb-2.5"><span className="font-bold">{t("Hardware සෙන්සර්", "Hardware Sensors")} ({gh?.plc_ip || "—"})</span><span>Mask: {tel?.hw_mask ?? 0}</span></div>
-              <div className="grid grid-cols-4 gap-2 text-center text-[11px]">
-                {[{ l: "Temp G4", ok: sc.temp_sensor }, { l: "LDR G34", ok: sc.ldr_sensor }, { l: "Water G35", ok: sc.water_sensor }, { l: "Aux G14", ok: sc.aux_switch }].map((s) => (
-                  <div key={s.l} className={`rounded-2xl py-2 font-bold ${s.ok ? "bg-emerald-400/25 text-emerald-100" : "bg-black/25 text-white/60"}`}><div>{s.l}</div><div className="text-[10px]">{s.ok ? t("සම්බන්ධයි", "OK") : t("නැත", "N/C")}</div></div>
-                ))}
-              </div>
-            </div>
-          </div>
+          <div className="gn-workspace"><label className="gn-gh-picker"><span>{t("හරිතාගාරය","Greenhouse")}</span><select aria-label={t("හරිතාගාරය තෝරන්න","Select greenhouse")} value={gh?.id??""} onChange={e=>{setTel(null);setHist([]);setRules([]);setTasks([]);setTowers([]);setDiseaseAlerts([]);setVoiceRes(null);setGhId(Number(e.target.value));setTab("dashboard")}}>{ghs.map(g=><option key={g.id} value={g.id}>{g.name} · {g.crop}</option>)}</select></label><button className="gn-add" onClick={()=>setModal(true)}><Plus size={16}/>{t("එක් කරන්න","Add")}</button><span className="gn-connection"><span className={`gn-dot ${online?"on":""}`}/>{online?t("PLC සම්බන්ධයි","PLC online"):t("PLC සම්බන්ධ නැත","PLC offline")}</span></div>
+          {tab === "dashboard" && <OverviewHero {...{gh,plan,tel,online,t}}/>}
         </header>
 
         {/* MAIN CONTENT */}
-        <main className="px-5 sm:px-8 pb-8 -mt-16 relative z-10 space-y-5">
+        <main className={`gn-main ${tab==="dashboard"?"gn-main-overview":""} space-y-5`}>
           {tab === "dashboard" && (
             <>
+              <DashboardOverview {...{yf,alerts,towers,tasks,online,t}} go={setTab}/>
               {ap && (
                 <div className="bg-white rounded-3xl p-5 shadow-lg border-2 border-[#2D6A4F]/30">
                   <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
@@ -348,54 +332,6 @@ export default function App() {
               )}
 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-                <div className="lg:col-span-5 bg-[#0D2218] text-white rounded-3xl p-5 shadow-lg">
-                  <div className="flex justify-between mb-2">
-                    <div><h2 className="text-base font-bold flex items-center gap-1.5"><TrendingUp className="w-4 h-4 text-[#FBC943]" />{t("අපේක්ෂිත මුළු අස්වැන්න", "Expected Total Yield")}</h2><p className="text-[11px] text-white/65">{yf ? (lang === "en" ? yf.basis_en : yf.basis_si) : ""}</p></div>
-                    {yf && <div className="text-right"><span className="px-3 py-1 rounded-full bg-[#FBC943] text-[#142921] text-xs font-black">{yf.projected_total_yield} {yf.yield_unit}</span><span className="block text-[10px] text-emerald-300 mt-1">Max: {yf.optimal_total_yield} ({yf.efficiency_pct}%)</span></div>}
-                  </div>
-                  <div className="h-44"><ResponsiveContainer width="100%" height="100%"><AreaChart data={yf?.curve || []} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}><XAxis dataKey="day" stroke="#85A693" fontSize={10} /><YAxis stroke="#85A693" fontSize={10} /><Tooltip contentStyle={{ backgroundColor: "#16302A", border: "none", borderRadius: "12px" }} /><Area type="monotone" dataKey="optimal_yield" name="Optimal" stroke="#FBC943" strokeDasharray="4 4" fill="none" /><Area type="monotone" dataKey="projected_yield" name="Projected" stroke="#6EE7B7" fill="#4ADE80" fillOpacity={0.25} strokeWidth={2.5} /></AreaChart></ResponsiveContainer></div>
-                </div>
-
-                <div className="lg:col-span-3 bg-[#FBC943] text-[#142921] rounded-3xl p-5 shadow-lg">
-                  <div className="flex justify-between items-center mb-3"><h2 className="text-base font-bold">{t("දැනුම්දීම් (රෝග + PLC)", "Live Alerts")}</h2><span className="text-xs font-extrabold bg-white/60 px-2.5 py-0.5 rounded-full">{alerts.length}</span></div>
-                  <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
-                    {alerts.length === 0 ? <div className="bg-white/70 rounded-2xl p-3 text-xs font-bold flex items-center gap-2"><CheckCircle2 className="w-4 h-4 text-emerald-700" />{t("සියල්ල සාමාන්‍යයි.", "All optimal.")}</div> : alerts.map((a, i) => (
-                      <div key={i} onClick={() => a.zone_key && setTab("disease")} className="cursor-pointer bg-white/85 rounded-2xl p-2.5 text-xs"><p className="font-extrabold flex items-center gap-1"><AlertTriangle className="w-3.5 h-3.5 text-red-600 shrink-0" />{t(a.title_si || a.title, a.title_en || a.title)}</p><p className="text-[11px] opacity-80 mt-0.5">{t(a.detail_si || a.detail, a.detail_en || a.detail)}</p></div>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="lg:col-span-4 bg-[#E6ECE8] rounded-3xl p-5 shadow-lg flex flex-col justify-between gap-3">
-                  {fert && (
-                    <div className={`rounded-2xl p-3.5 text-[11px] ${fert.disease_adjusted ? "bg-[#FFFBEB] border-2 border-[#F59E0B]" : "bg-white"}`}>
-                      <div className="flex justify-between font-extrabold text-[#1B4332] mb-2">
-                        <span>{fert.disease_adjusted ? t("රෝග අනුව Adjust කළ පොහොර", "Disease-Adjusted Feed") : t(`ස්වයංක්‍රීය පොහොර (${fert.plant_count} පැළ)`, `Auto-Fertigation (${fert.plant_count})`)}</span>
-                        <span className="bg-[#E2F4EA] px-2 rounded-full">NPK {fert.npk_ratio}</span>
-                      </div>
-                      <div className="grid grid-cols-3 gap-1.5 text-center">
-                        <div className="bg-[#F3F6F4] rounded-xl py-1.5">Albert's<div className="font-extrabold text-xs">{fert.daily_alberts_grams}g</div></div>
-                        <div className="bg-[#F3F6F4] rounded-xl py-1.5">{t("වාර", "Doses")}<div className="font-extrabold text-xs">{fert.doses_per_day}x ({fert.grams_per_dose}g)</div></div>
-                        <div className="bg-[#F3F6F4] rounded-xl py-1.5">pH / EC<div className="font-extrabold text-xs">{fert.target_ph}/{fert.target_ec_ms}</div></div>
-                      </div>
-                      <p className="text-[10px] text-[#4D6357] mt-1.5 font-semibold">{t(fert.condition_note_si, fert.condition_note_en)}</p>
-                    </div>
-                  )}
-
-                  <div className="bg-[#0D2218] text-white rounded-2xl p-3.5">
-                    <div className="flex justify-between items-center mb-2">
-                      <span className="text-xs font-bold flex items-center gap-1.5"><Mic className="w-3.5 h-3.5 text-[#FBC943]" /> {t("තුරුනෙට් වොයිස් පාලනය", "ThuruNet Voice")}</span>
-                      <button onClick={startMic} className={`px-3 py-1 rounded-full text-[11px] font-extrabold inline-flex items-center gap-1 ${listening ? "bg-red-500 animate-pulse" : "bg-[#FBC943] text-[#142921]"}`}>{listening ? <MicOff className="w-3 h-3" /> : <Mic className="w-3 h-3" />}{listening ? "..." : t("කතා කරන්න", "Speak")}</button>
-                    </div>
-                    <div className="flex gap-1.5">
-                      <input value={voiceTxt} onChange={(e) => setVoiceTxt(e.target.value)} onKeyDown={(e) => e.key === "Enter" && runVoice(voiceTxt)} placeholder="'ෆෑන් ඔන් කරන්න' / 'Turn on pump'" className="flex-1 px-3 py-1.5 rounded-xl bg-white/10 text-xs outline-none" />
-                      <button onClick={() => runVoice(voiceTxt)} className="px-3 py-1.5 rounded-xl bg-[#2D6A4F]"><Send className="w-3.5 h-3.5" /></button>
-                    </div>
-                    {voiceRes && <p className={`text-[11px] mt-1.5 ${voiceRes.ok ? "text-emerald-300" : "text-amber-300"}`}>{t(voiceRes.message_si, voiceRes.message_en)}</p>}
-                  </div>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
                 <div className="lg:col-span-6 bg-white rounded-3xl p-5 shadow-sm border border-[#E6ECE8]">
                   <h2 className="text-base font-bold flex items-center gap-1.5 mb-2"><Activity className="w-4 h-4 text-[#2D6A4F]" />{t("රූල් සහ කන්ඩිෂන් ප්‍රස්තාරය", "Active Rules vs. Optimal & Live")}</h2>
                   <div className="h-52"><ResponsiveContainer width="100%" height="100%"><BarChart data={conditionChartData}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="name" fontSize={11} /><YAxis fontSize={11} /><Tooltip /><Legend wrapperStyle={{ fontSize: "11px" }} /><Bar dataKey="Optimal" name={t("ප්‍රශස්ත", "Optimal")} fill="#2D6A4F" radius={[8, 8, 0, 0]} /><Bar dataKey="RuleTrigger" name={t("රූල්", "Rule")} fill="#FBC943" radius={[8, 8, 0, 0]} /><Bar dataKey="Live" name={t("සජීවී", "Live")} fill="#3B82F6" radius={[8, 8, 0, 0]} /></BarChart></ResponsiveContainer></div>
@@ -409,9 +345,10 @@ export default function App() {
               </div>
 
               <div className="bg-white rounded-3xl p-5 shadow-sm border border-[#E6ECE8]">
+                <div className="gn-sensor-strip"><strong>{t("සෙන්සර් සම්බන්ධතාව", "Sensor connectivity")}</strong>{[{label:"Temp G4",connected:sc.temp_sensor},{label:"LDR G34",connected:sc.ldr_sensor},{label:"Water G35",connected:sc.water_sensor},{label:"Float G14",connected:sc.aux_switch}].map(x=><span key={x.label}><i className={`gn-dot ${online&&x.connected?"on":""}`}/>{x.label} · {online&&x.connected?t("සම්බන්ධයි","Connected"):t("සම්බන්ධ නැත","Not connected")}</span>)}</div>
                 <div className="flex justify-between items-center mb-3"><h2 className="text-base font-bold">{t("තුරුනෙට් Micro-PLC සෘජු පාලනය", "ThuruNet Micro-PLC Manual Control")}</h2>{plcMsg && <span className="text-xs font-bold px-3 py-1 rounded-full bg-[#F3F6F4] text-[#1B4332]">{plcMsg}</span>}</div>
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-                  {[{ k: "Y0_FAN", l: "Y0 Fan", p: "G26", i: Fan }, { k: "Y1_PUMP", l: "Y1 Pump", p: "G33", i: Droplets }, { k: "Y2_FERT", l: "Y2 Fert", p: "G32", i: Sparkles }, { k: "Y3_AUX", l: "Y3 Light", p: "G25", i: Zap }].map((r) => {
+                  {[{ k: "Y0_FAN", l: "Y0 Fan", p: "G26", i: Fan }, { k: "Y1_PUMP", l: "Y1 Pump", p: "G33", i: Droplets }, { k: "Y2_FERT", l: "Y2 Fert", p: "G32", i: Sparkles }, { k: "Y3_AUX", l: "Y3 AUX (reserved)", p: "G25", i: Zap }].map((r) => {
                     const I = r.i, st = tel?.relays?.[r.k];
                     return <button key={r.k} onClick={() => toggleRelay(r.k)} className={`rounded-2xl p-3.5 text-left border ${st === true ? "bg-[#1B4332] text-white" : "bg-[#F8FAF9] border-[#DCE6E0]"}`}><div className="flex justify-between mb-1.5"><I className="w-4 h-4" /><span className="text-[10px] font-extrabold px-2 rounded-full bg-black/10">{st == null ? "Offline" : st ? "ON" : "OFF"}</span></div><p className="text-xs font-bold">{r.l} ({r.p})</p></button>;
                   })}
@@ -419,13 +356,31 @@ export default function App() {
                 </div>
               </div>
 
-              <BlockCodingIDE greenhouse={gh} rules={rules} onRulesChanged={syncGh} liveTemp={tel?.temperature} lang={lang} t={t} />
+
             </>
           )}
 
+          {tab === "voice" && <Panel title="Voice AI assistant" subtitle="Speak or type in Sinhala/English. Review hardware commands before confirming.">                  <div className="bg-[#0D2218] text-white rounded-2xl p-3.5">
+                    <div className="flex justify-between items-center mb-2">
+                      <span className="text-xs font-bold flex items-center gap-1.5"><Mic className="w-3.5 h-3.5 text-[#FBC943]" /> {t("තුරුනෙට් වොයිස් පාලනය", "ThuruNet Voice")}</span>
+                      <button onClick={startMic} className={`px-3 py-1 rounded-full text-[11px] font-extrabold inline-flex items-center gap-1 ${listening ? "bg-red-500 animate-pulse" : "bg-[#FBC943] text-[#142921]"}`}>{listening ? <MicOff className="w-3 h-3" /> : <Mic className="w-3 h-3" />}{listening ? "..." : t("කතා කරන්න", "Speak")}</button>
+                    </div>
+                    <div className="flex gap-1.5">
+                      <input value={voiceTxt} onChange={(e) => setVoiceTxt(e.target.value)} onKeyDown={(e) => e.key === "Enter" && runVoice(voiceTxt)} placeholder={t("ෆෑන් ඔන් කරන්න","Turn on the fan")} className="flex-1 px-3 py-1.5 rounded-xl bg-white/10 text-xs outline-none" />
+                      <button onClick={() => runVoice(voiceTxt)} className="px-3 py-1.5 rounded-xl bg-[#2D6A4F]"><Send className="w-3.5 h-3.5" /></button>
+                    </div>
+                    {voiceRes?.requires_confirmation && <button className="tn-button mt-2" onClick={confirmVoice}>Confirm hardware command</button>}
+                    {voiceRes && <p className={`text-[11px] mt-1.5 ${voiceRes.ok ? "text-emerald-300" : "text-amber-300"}`}>{t(voiceRes.message_si, voiceRes.message_en)}</p>}
+                  </div></Panel>}
+          {tab === "blocks" && <><Panel title="Block Studio" subtitle="Validated temperature/fan rules can execute when live hardware and Auto-Pilot are enabled. Other saved rules are advisory until commissioned."/><BlockCodingIDE greenhouse={gh} rules={rules} onRulesChanged={syncGh} liveTemp={tel?.temperature} lang={lang} t={t}/></>}
+          {["crop","growth","fertigation"].includes(tab) && <CropPanel gh={gh} plan={plan} mode={tab}/>}
+          {["reports","inventory","trading"].includes(tab) && gh && <ReportsPanel key={gh.id+tab} gh={gh} initial={tab==="inventory"?"Inventory":tab==="trading"?"Trading & Finance":"Harvest"}/>}
+          {tab === "network" && <NetworkPanel gh={gh} tel={tel} towers={towers} user={user}/>}
+          {tab === "settings" && <Panel title="Account & greenhouse settings" subtitle={user.full_name}><p>Username: {user.username}</p><p>Greenhouse: {gh?.name} · ID: {gh?.id}</p><p className="tn-muted">Hardware and camera assignment are controlled by the server configuration.</p><div className="tn-toolbar"><Preferences {...{lang,setLang,theme,changeTheme,t}}/><button onClick={()=>setModal(true)}>{t("හරිතාගාරයක් එක් කරන්න","Add greenhouse")}</button>{gh&&<button onClick={()=>deleteGh(gh.id)}>{t("හරිතාගාරය ඉවත් කරන්න","Remove greenhouse")}</button>}<button onClick={logout}>{t("ඉවත් වන්න","Sign out")}</button></div></Panel>}
+          {tab === "disease" && <Panel title="Disease reports" subtitle="Image-based AI suspicions need human verification. No automatic chemical dosing.">{diseaseAlerts.length?diseaseAlerts.map(a=><div key={a.zone_key} className="tn-metric mb-2"><strong>{t(a.title_si,a.title_en)}</strong><p>{t(a.detail_si,a.detail_en)}</p><button className="tn-button" onClick={()=>setTab("map")}>View map</button></div>):<p className="tn-muted">No recorded disease alerts. This does not prove that all plants are healthy.</p>}</Panel>}
           {/* DEDICATED DISEASE AI & 2D GREENHOUSE MAP TAB */}
-          {tab === "disease" && (
-            <DiseaseMapPanel
+          {tab === "map" && gh && (
+            <><LayoutEditor key={gh.id} gh={gh} t={t} onRefresh={syncGh}/><DiseaseMapPanel
               greenhouse={gh}
               towers={towers}
               diseaseAlerts={diseaseAlerts}
@@ -433,7 +388,7 @@ export default function App() {
               onRefresh={syncGh}
               lang={lang}
               t={t}
-            />
+            /></>
           )}
 
           {tab === "analytics" && (
@@ -443,15 +398,15 @@ export default function App() {
             </div>
           )}
 
-          {tab === "cameras" && (
-            <VisionZonePanel
+          {tab === "cameras" && gh && (
+            <><LayoutEditor key={gh.id} gh={gh} t={t} onRefresh={syncGh}/><VisionSchedule gh={gh}/><VisionZonePanel
               towers={towers}
               scanningId={scanId}
               t={t}
               onScanZone={async (z) => { setScanId(z); await api.scanVision(z, gh?.crop, gh?.id); setScanId(null); syncGh(); }}
               onScanAll={async () => { setScanId("ALL"); await api.scanVision("ALL", gh?.crop, gh?.id); setScanId(null); syncGh(); }}
               onUploadPhoto={async (z, f) => { const r = await api.uploadVisionPhoto(z, gh?.crop, f, gh?.id); if (r.ok) syncGh(); return r; }}
-            />
+            /></>
           )}
 
           {tab === "history" && (
@@ -466,17 +421,18 @@ export default function App() {
       {modal && (
         <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4 z-50">
           <form onSubmit={addGh} className="bg-white rounded-3xl p-6 w-full max-w-md space-y-3 text-xs shadow-2xl">
+            {setupErr&&<p className="tn-error">{setupErr}</p>}
             <h3 className="text-base font-extrabold">{t("නව හරිතාගාරයක් එක් කරන්න", "Add Greenhouse")}</h3>
-            <input required value={newGh.name} onChange={(e) => setNewGh({ ...newGh, name: e.target.value })} placeholder="Greenhouse Name" className="w-full px-3.5 py-2.5 rounded-xl bg-[#F3F6F4] border" />
+            <input required value={newGh.name} onChange={(e) => setNewGh({ ...newGh, name: e.target.value })} placeholder={t("හරිතාගාරයේ නම","Greenhouse Name")} className="w-full px-3.5 py-2.5 rounded-xl bg-[#F3F6F4] border" />
             <div className="grid grid-cols-2 gap-2">
-              <div><label className="font-bold text-[11px] block mb-1">{t("බෝගය", "Crop")}</label><input list="wcrops" required value={newGh.crop} onChange={(e) => setNewGh({ ...newGh, crop: e.target.value })} className="w-full px-3 py-2 rounded-xl bg-[#F3F6F4] border" /><datalist id="wcrops">{crops.map((c) => <option key={c.name} value={c.name}>{c.name} ({c.best_country})</option>)}</datalist></div>
+              <CropPicker crops={crops} value={newGh.crop} onChange={crop=>setNewGh(old=>({...old,crop}))} t={t}/>
               <div><label className="font-bold text-[11px] block mb-1">{t("සිටුවූ දිනය", "Planted")} (D{daysSince(newGh.planted_date)})</label><input type="date" max={todayISO()} required value={newGh.planted_date} onChange={(e) => setNewGh({ ...newGh, planted_date: e.target.value })} className="w-full px-3 py-2 rounded-xl bg-[#F3F6F4] border" /></div>
             </div>
             <div className="grid grid-cols-2 gap-2">
-              <input type="number" min="1" required value={newGh.plant_count} onChange={(e) => setNewGh({ ...newGh, plant_count: e.target.value })} placeholder="Plant Count" className="px-3 py-2.5 rounded-xl bg-[#F3F6F4] border" />
-              <input required value={newGh.plc_ip} onChange={(e) => setNewGh({ ...newGh, plc_ip: e.target.value })} placeholder="ESP32 PLC IP" className="px-3 py-2.5 rounded-xl bg-[#F3F6F4] border font-mono" />
+              <input type="number" min="1" required value={newGh.plant_count} onChange={(e) => setNewGh({ ...newGh, plant_count: e.target.value })} placeholder={t("පැළ ගණන","Plant Count")} className="px-3 py-2.5 rounded-xl bg-[#F3F6F4] border" />
+              <input required value={newGh.plc_ip} onChange={(e) => setNewGh({ ...newGh, plc_ip: e.target.value })} placeholder={t("ESP32 PLC IP ලිපිනය","ESP32 PLC IP")} className="px-3 py-2.5 rounded-xl bg-[#F3F6F4] border font-mono" />
             </div>
-            <input required value={newGh.location} onChange={(e) => setNewGh({ ...newGh, location: e.target.value })} placeholder="Location" className="w-full px-3.5 py-2.5 rounded-xl bg-[#F3F6F4] border" />
+            <input required value={newGh.location} onChange={(e) => setNewGh({ ...newGh, location: e.target.value })} placeholder={t("ස්ථානය","Location")} className="w-full px-3.5 py-2.5 rounded-xl bg-[#F3F6F4] border" />
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setModal(false)} className="px-4 py-2 rounded-full bg-[#E6ECE8] font-bold">{t("අවලංගු", "Cancel")}</button>
               <button type="submit" disabled={creating} className="px-5 py-2 rounded-full bg-[#1B4332] text-white font-bold">{creating ? "..." : t("සුරකින්න", "Save")}</button>
@@ -484,6 +440,7 @@ export default function App() {
           </form>
         </div>
       )}
+      <Credit t={t}/>
     </div>
   );
 }
