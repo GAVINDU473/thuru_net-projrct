@@ -1,704 +1,485 @@
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useState } from "react";
 import {
-  Mic, MicOff, Send, Plus, Cpu, Wifi, WifiOff, Thermometer, Sun,
-  Droplets, RefreshCw, CheckCircle2, Layers, Sprout, Terminal,
-  Server, Trash2, Lock, User, LogOut, ShieldCheck, Power, AlertCircle
-} from 'lucide-react';
+  Leaf, LayoutDashboard, BarChart3, Sliders, ClipboardList, Plus, LogOut,
+  Droplets, Thermometer, Sun, Mic, MicOff, Send, Fan, Zap, Sparkles,
+  Wifi, WifiOff, AlertTriangle, CheckCircle2, Download, Gauge, Trash2,
+  TrendingUp, Activity, Bot, Calendar, RefreshCw, Power, Bug
+} from "lucide-react";
+import {
+  ResponsiveContainer, AreaChart, Area, BarChart, Bar,
+  XAxis, YAxis, Tooltip, CartesianGrid, ReferenceLine, Legend
+} from "recharts";
+import { api } from "./services/api";
+import BlockCodingIDE from "./components/BlockCodingIDE";
+import VisionZonePanel from "./components/VisionZonePanel";
+import DiseaseMapPanel from "./components/DiseaseMapPanel";
 
-const API_BASE = 'http://127.0.0.1:8000';
+const todayISO = () => new Date().toISOString().slice(0, 10);
+const daysSince = (isoDate) => {
+  if (!isoDate) return 1;
+  return Math.max(1, Math.floor((new Date().setHours(0, 0, 0, 0) - new Date(isoDate).setHours(0, 0, 0, 0)) / 86400000) + 1);
+};
 
 export default function App() {
-  const [currentUser, setCurrentUser] = useState(() => {
-    try {
-      const saved = localStorage.getItem('agrivoice_user');
-      return saved ? JSON.parse(saved) : null;
-    } catch {
-      return null;
-    }
-  });
-  const [authMode, setAuthMode] = useState('login');
-  const [authForm, setAuthForm] = useState({ username: '', password: '', full_name: '' });
-  const [authError, setAuthError] = useState('');
-  const [authLoading, setAuthLoading] = useState(false);
+  const [user, setUser] = useState(() => { const s = localStorage.getItem("thurunet_user"); return s ? JSON.parse(s) : null; });
+  const [authMode, setAuthMode] = useState("login");
+  const [authForm, setAuthForm] = useState({ username: "gavindu", full_name: "", password: "" });
+  const [authErr, setAuthErr] = useState("");
 
-  const [greenhouses, setGreenhouses] = useState([]);
-  const [selectedId, setSelectedId] = useState(null);
-  const [loadingFleet, setLoadingFleet] = useState(false);
-  const [aiLoading, setAiLoading] = useState(false);
+  const [lang, setLang] = useState("both");
+  const t = useCallback((si, en) => (lang === "en" ? en : lang === "si" ? si : `${si} / ${en}`), [lang]);
 
-  const [hwStatus, setHwStatus] = useState({
-    online: false,
-    message: 'Scanning Modbus TCP network...',
-    detected_sensors: [],
-    detected_actuators: [],
-    actuators_state: { fan_on: false, pump_on: false, shade_closed: false }
-  });
-
-  const [showAddModal, setShowAddModal] = useState(false);
+  const [tab, setTab] = useState("dashboard");
+  const [crops, setCrops] = useState([]);
+  const [ghs, setGhs] = useState([]);
+  const [ghLoaded, setGhLoaded] = useState(false);
+  const [ghId, setGhId] = useState(null);
+  const [modal, setModal] = useState(false);
+  const [creating, setCreating] = useState(false);
   const [newGh, setNewGh] = useState({
-    name: '',
-    location: '',
-    plc_ip: '192.168.1.101',
-    slave_id: '0x01',
-    crop: 'Vanilla',
-    country: 'Sri Lanka',
-    growth_day: 1
+    name: "Greenhouse 01", location: "Kandy, Sri Lanka", plc_ip: "192.168.1.150",
+    crop: "Strawberry", planted_date: todayISO(), plant_count: 200, auto_pilot: true,
   });
 
-  const [commandInput, setCommandInput] = useState('');
-  const [isListening, setIsListening] = useState(false);
-  const [blockSensor, setBlockSensor] = useState('Temperature');
-  const [blockOperator, setBlockOperator] = useState('>');
-  const [blockThreshold, setBlockThreshold] = useState(28);
-  const [blockDevice, setBlockDevice] = useState('Cooling fan');
-  const [blockAction, setBlockAction] = useState('ON');
+  const [tel, setTel] = useState(null);
+  const [hist, setHist] = useState([]);
+  const [rules, setRules] = useState([]);
+  const [towers, setTowers] = useState([]);
+  const [diseaseAlerts, setDiseaseAlerts] = useState([]);
+  const [tasks, setTasks] = useState([]);
+  const [plcMsg, setPlcMsg] = useState("");
+  const [syncingAuto, setSyncingAuto] = useState(false);
+  const [scanId, setScanId] = useState(null);
+  const [listening, setListening] = useState(false);
+  const [voiceTxt, setVoiceTxt] = useState("");
+  const [voiceRes, setVoiceRes] = useState(null);
 
-  const [packetsSent, setPacketsSent] = useState(0);
-  const [packetLogs, setPacketLogs] = useState([]);
+  const gh = ghs.find((g) => g.id === ghId) || ghs[0] || null;
 
-  const addLog = (msg) => {
-    const ts = new Date().toTimeString().split(' ')[0];
-    setPacketLogs(prev => [`[${ts}] ${msg}`, ...prev.slice(0, 11)]);
-    setPacketsSent(p => p + 1);
+  const logout = () => {
+    localStorage.removeItem("thurunet_token"); localStorage.removeItem("thurunet_user");
+    setUser(null); setGhs([]); setTel(null); setGhLoaded(false);
   };
 
-  const loadUserGreenhouses = async (username) => {
-    setLoadingFleet(true);
-    try {
-      const res = await fetch(`${API_BASE}/api/greenhouses/${username}`);
-      const data = await res.json();
-      setGreenhouses(Array.isArray(data) ? data : []);
-      if (Array.isArray(data) && data.length > 0 && !selectedId) {
-        setSelectedId(data[0].id);
-      }
-    } catch {
-      addLog('ERROR -> Cannot connect to FastAPI Backend (127.0.0.1:8000)');
-    } finally {
-      setLoadingFleet(false);
+  const submitAuth = async (e) => {
+    e.preventDefault(); setAuthErr("");
+    const res = authMode === "login"
+      ? await api.login(authForm.username, authForm.password)
+      : await api.register(authForm.username, authForm.full_name, authForm.password);
+    if (!res.ok) return setAuthErr(res.error);
+    localStorage.setItem("thurunet_token", res.data.token);
+    localStorage.setItem("thurunet_user", JSON.stringify(res.data.user));
+    setUser(res.data.user);
+  };
+
+  const loadInit = useCallback(async () => {
+    if (!user) return;
+    const [cR, gR, vR] = await Promise.all([api.getCrops(), api.getGreenhouses(), api.getVisionZones(ghId)]);
+    if (gR.status === 401) return logout();
+    if (cR.ok) setCrops(cR.data.crops || []);
+    if (gR.ok) {
+      const l = gR.data.greenhouses || [];
+      setGhs(l);
+      if (l.length && !l.some((x) => x.id === ghId)) setGhId(l[0].id);
+      if (!l.length) { setGhId(null); setTel(null); setRules([]); setHist([]); }
     }
-  };
+    if (vR.ok) {
+      setTowers(vR.data.zones || []);
+      setDiseaseAlerts(vR.data.disease_alerts || []);
+    }
+    setGhLoaded(true);
+  }, [user, ghId]);
+
+  useEffect(() => { loadInit(); }, [loadInit]);
+
+  const syncGh = useCallback(async () => {
+    if (!user || !gh) return;
+    const [tR, hR, rR, kR, vR] = await Promise.all([
+      api.getTelemetry(gh.id), api.getHistory(gh.id), api.getRules(gh.id), api.getTasks(gh.id), api.getVisionZones(gh.id),
+    ]);
+    if (tR.ok) setTel(tR.data);
+    if (hR.ok) setHist(hR.data.history || []);
+    if (rR.ok) setRules(rR.data.rules || []);
+    if (kR.ok) setTasks(kR.data.tasks || []);
+    if (vR.ok) {
+      setTowers(vR.data.zones || []);
+      setDiseaseAlerts(vR.data.disease_alerts || []);
+    }
+  }, [user, gh]);
 
   useEffect(() => {
-    if (currentUser?.username) loadUserGreenhouses(currentUser.username);
-  }, [currentUser]);
+    syncGh();
+    if (!user || !gh) return;
+    const id = setInterval(syncGh, 6000);
+    return () => clearInterval(id);
+  }, [user, gh, syncGh]);
 
-  const activeGh = greenhouses.find(g => g.id === selectedId) || greenhouses[0] || null;
-
-  const pollRealHardware = async (ghId) => {
-    if (!ghId) return;
-    try {
-      const res = await fetch(`${API_BASE}/api/hardware/live/${ghId}`);
-      const data = await res.json();
-      setHwStatus({
-        online: Boolean(data.online),
-        message: data.message || '',
-        detected_sensors: Array.isArray(data.detected_sensors) ? data.detected_sensors : [],
-        detected_actuators: Array.isArray(data.detected_actuators) ? data.detected_actuators : [],
-        actuators_state: data.actuators_state || { fan_on: false, pump_on: false, shade_closed: false }
-      });
-      if (data.online) {
-        addLog(`MODBUS AUTO-SCAN -> ${data.plc_ip} | ${data.detected_sensors?.length || 0} Sensors Active`);
-      }
-    } catch {
-      setHwStatus(prev => ({ ...prev, online: false, message: 'FastAPI Server unreachable' }));
-    }
+  const addGh = async (e) => {
+    e.preventDefault(); setCreating(true);
+    const res = await api.createGreenhouse({ ...newGh, plant_count: Number(newGh.plant_count), growth_day: daysSince(newGh.planted_date), auto_pilot: true });
+    setCreating(false);
+    if (res.ok) { setModal(false); await loadInit(); setGhId(res.data.greenhouse.id); }
   };
 
-  useEffect(() => {
-    if (!activeGh) return;
-    pollRealHardware(activeGh.id);
-    const interval = setInterval(() => pollRealHardware(activeGh.id), 2500);
-    return () => clearInterval(interval);
-  }, [activeGh?.id]);
+  const deleteGh = async (id) => { await api.deleteGreenhouse(id); setGhId(null); await loadInit(); };
+  const toggleAutoPilot = async () => { if (!gh) return; setSyncingAuto(true); await api.setAutoPilot(gh.id, !(tel?.auto_pilot ?? gh.auto_pilot)); await syncGh(); setSyncingAuto(false); };
+  const forceSync = async () => { if (!gh) return; setSyncingAuto(true); await api.syncEnvironmentNow(gh.id); await syncGh(); setSyncingAuto(false); };
 
-  const togglePhysicalRelay = async (device, nextVal) => {
-    if (!activeGh || !hwStatus.online) return;
-    const payload =
-      device === 'fan' ? { fan_on: nextVal } :
-      device === 'pump' ? { pump_on: nextVal } :
-      { shade_closed: nextVal };
-
-    const res = await fetch(`${API_BASE}/api/hardware/manual/${activeGh.id}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    });
-    if (res.ok) {
-      const updated = await res.json();
-      setHwStatus(updated);
-      addLog(`RELAY SWITCH -> ${activeGh.plc_ip} | ${device.toUpperCase()} set to ${nextVal ? 'ON/CLOSED' : 'OFF/OPEN'}`);
-    }
+  const toggleRelay = async (k) => {
+    if (!gh) return;
+    const res = await api.setRelay(gh.id, k, !(tel?.relays?.[k] === true));
+    setPlcMsg(lang === "en" ? (res.data?.message_en || res.error || "") : (res.data?.message_si || res.error || ""));
+    syncGh();
   };
 
-  const handleAuthSubmit = async (e) => {
-    e.preventDefault();
-    setAuthError('');
-    setAuthLoading(true);
-    const endpoint = authMode === 'login' ? '/api/auth/login' : '/api/auth/register';
-    try {
-      const res = await fetch(`${API_BASE}${endpoint}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(authForm)
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || 'Authentication failed');
-      localStorage.setItem('agrivoice_user', JSON.stringify(data));
-      setCurrentUser(data);
-    } catch (err) {
-      setAuthError(err.message);
-    } finally {
-      setAuthLoading(false);
-    }
+  const moveServo = async (ang) => {
+    if (!gh) return;
+    const res = await api.setServo(gh.id, Number(ang));
+    setPlcMsg(lang === "en" ? (res.data?.message_en || res.error || "") : (res.data?.message_si || res.error || ""));
+    syncGh();
   };
 
-  const handleLogout = () => {
-    localStorage.removeItem('agrivoice_user');
-    setCurrentUser(null);
-    setGreenhouses([]);
-    setSelectedId(null);
+  const runVoice = async (txt) => {
+    if (!gh || !txt.trim()) return;
+    const res = await api.sendVoice(gh.id, txt.trim());
+    setVoiceRes(res.ok ? res.data : { ok: false, message_si: res.error, message_en: res.error });
+    syncGh();
   };
 
-  const handleCreateGreenhouse = async (e) => {
-    e.preventDefault();
-    setAiLoading(true);
-    try {
-      const res = await fetch(`${API_BASE}/api/greenhouses`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...newGh,
-          owner_username: currentUser.username,
-          growth_day: Number(newGh.growth_day)
-        })
-      });
-      const createdGh = await res.json();
-      setGreenhouses(prev => [...prev, createdGh]);
-      setSelectedId(createdGh.id);
-      setShowAddModal(false);
-      addLog(`PROVISIONED -> ${createdGh.name} (${createdGh.plc_ip})`);
-    } finally {
-      setAiLoading(false);
-    }
+  const startMic = () => {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) return setVoiceRes({ ok: false, message_si: "Mic සහාය නැත — කොටුවේ ටයිප් කර යවන්න.", message_en: "Type below." });
+    const rec = new SR(); rec.lang = lang === "en" ? "en-US" : "si-LK";
+    rec.onstart = () => setListening(true); rec.onend = () => setListening(false);
+    rec.onresult = (e) => { const s = e.results[0][0].transcript; setVoiceTxt(s); runVoice(s); };
+    rec.start();
   };
 
-  const handleDeleteGreenhouse = async (id, e) => {
-    e.stopPropagation();
-    await fetch(`${API_BASE}/api/greenhouses/${id}`, { method: 'DELETE' });
-    const updated = greenhouses.filter(g => g.id !== id);
-    setGreenhouses(updated);
-    if (selectedId === id) setSelectedId(updated[0]?.id || null);
+  const exportCSV = () => {
+    const csv = "ID,Title,Channel,Status,Date,Time\n" + tasks.map((x) => `${x.id},"${x.title}",${x.channel},${x.status},${x.date},${x.time}`).join("\n");
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" })); a.download = "thurunet_history.csv"; a.click();
   };
 
-  const runAutonomousAI = async (customCrop, customCountry, customDay) => {
-    if (!activeGh) return;
-    setAiLoading(true);
-    try {
-      const res = await fetch(`${API_BASE}/api/ai/predict-profile`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          greenhouse_id: activeGh.id,
-          crop: customCrop ?? activeGh.crop,
-          country: customCountry ?? activeGh.country,
-          growth_day: Number(customDay ?? activeGh.growth_day)
-        })
-      });
-      const updatedGh = await res.json();
-      setGreenhouses(prev => prev.map(g => (g.id === updatedGh.id ? updatedGh : g)));
-      addLog(`AI-SYNC -> Updated ${updatedGh.crop} rules in SQLite DB`);
-    } finally {
-      setAiLoading(false);
-    }
-  };
-
-  const saveRuleToDb = async (ruleObj) => {
-    if (!activeGh) return;
-    const res = await fetch(`${API_BASE}/api/rules`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ greenhouse_id: activeGh.id, ...ruleObj })
-    });
-    const savedRule = await res.json();
-    setGreenhouses(prev =>
-      prev.map(g => (g.id === activeGh.id ? { ...g, rules: [...(g.rules || []), savedRule] } : g))
-    );
-    addLog(`RULE-SAVED -> ${savedRule.device} ${savedRule.action} when ${savedRule.sensor} ${savedRule.operator} ${savedRule.threshold}${savedRule.unit}`);
-  };
-
-  const handleNaturalCommand = (text) => {
-    const cmd = text.trim();
-    if (!cmd || !activeGh) return;
-    const lower = cmd.toLowerCase();
-    const numMatch = lower.match(/(\d+(\.\d+)?)/);
-    const numVal = numMatch ? parseFloat(numMatch[1]) : 29.0;
-
-    const isSoil = lower.includes('soil') || lower.includes('wathura') || lower.includes('moisture') || lower.includes('pump');
-    const isLight = lower.includes('light') || lower.includes('eliya') || lower.includes('sun');
-    const isShade = lower.includes('net') || lower.includes('shade') || lower.includes('dala');
-
-    saveRuleToDb({
-      source: 'Voice/Text Rule',
-      sensor: isSoil ? 'Soil Moisture' : (isLight ? 'Light' : 'Temperature'),
-      operator: lower.includes('adu') || lower.includes('low') || lower.includes('<') ? '<' : '>',
-      threshold: isSoil ? (numVal <= 100 ? numVal : 35) : (isLight ? (numVal > 100 ? numVal : 35000) : numVal),
-      unit: isSoil ? '%' : (isLight ? 'Lux' : '°C'),
-      device: isSoil ? 'Water pump' : (isShade ? 'Shade net' : 'Cooling fan'),
-      action: lower.includes('off') || lower.includes('wahanna') || lower.includes('close')
-        ? (isShade ? 'CLOSE' : 'OFF')
-        : (isShade ? 'OPEN' : 'ON'),
-      qos: 'HIGH'
-    });
-    setCommandInput('');
-  };
-
-  const startVoiceInput = () => {
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRecognition) return;
-    const recognition = new SpeechRecognition();
-    recognition.lang = 'en-US';
-    setIsListening(true);
-    recognition.onresult = (e) => {
-      const transcript = e.results[0][0].transcript;
-      setCommandInput(transcript);
-      handleNaturalCommand(transcript);
-      setIsListening(false);
-    };
-    recognition.onerror = () => setIsListening(false);
-    recognition.onend = () => setIsListening(false);
-    recognition.start();
-  };
-
-  const handleDeleteRule = async (ruleId) => {
-    await fetch(`${API_BASE}/api/rules/${ruleId}`, { method: 'DELETE' });
-    setGreenhouses(prev =>
-      prev.map(g => (g.id === activeGh.id ? { ...g, rules: (g.rules || []).filter(r => r.id !== ruleId) } : g))
-    );
-  };
-
-  // Dynamic Block Builder Device & Sensor Handlers
-  const handleBlockSensorChange = (sensor) => {
-    setBlockSensor(sensor);
-    if (sensor === 'Soil Moisture') {
-      setBlockOperator('<');
-      setBlockThreshold(30);
-      setBlockDevice('Water pump');
-      setBlockAction('ON');
-    } else if (sensor === 'Light') {
-      setBlockOperator('>');
-      setBlockThreshold(30000);
-      setBlockDevice('Shade net');
-      setBlockAction('CLOSE');
-    } else {
-      setBlockOperator('>');
-      setBlockThreshold(28);
-      setBlockDevice('Cooling fan');
-      setBlockAction('ON');
-    }
-  };
-
-  const handleBlockDeviceChange = (device) => {
-    setBlockDevice(device);
-    if (device === 'Shade net') {
-      setBlockAction('CLOSE');
-    } else {
-      setBlockAction('ON');
-    }
-  };
-
-  if (!currentUser) {
+  // --- LOGIN ---
+  if (!user) {
     return (
-      <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-4">
-        <div className="w-full max-w-md bg-slate-900 border border-slate-800 rounded-3xl p-8 shadow-2xl">
-          <div className="flex items-center gap-2 text-emerald-400 text-xs font-bold uppercase tracking-wider mb-2">
-            <ShieldCheck className="w-4 h-4" /> Real-World Industrial PLC & SDN Control
+      <div className="min-h-screen flex items-center justify-center p-4 bg-[#DCE3DF]">
+        <div className="w-full max-w-md bg-white rounded-[2rem] shadow-2xl overflow-hidden">
+          <div className="greenish-hero text-white p-8 text-center">
+            <div className="w-12 h-12 rounded-2xl bg-[#FBC943] text-[#142921] mx-auto flex items-center justify-center mb-3"><Leaf className="w-7 h-7" /></div>
+            <h1 className="text-2xl font-extrabold">ThuruNet • තුරුනෙට්</h1>
+            <p className="text-xs text-white/80 mt-1">Autonomous AI Smart Greenhouse & Disease Map</p>
           </div>
-          <h1 className="text-2xl font-bold bg-gradient-to-r from-emerald-400 to-cyan-400 bg-clip-text text-transparent">
-            AgriVoice Production Login
-          </h1>
-          <div className="flex bg-slate-950 p-1 rounded-xl mt-6 border border-slate-800">
-            <button type="button" onClick={() => setAuthMode('login')} className={`flex-1 py-2 text-xs font-bold rounded-lg ${authMode === 'login' ? 'bg-emerald-600 text-white' : 'text-slate-400'}`}>
-              Owner Login
-            </button>
-            <button type="button" onClick={() => setAuthMode('register')} className={`flex-1 py-2 text-xs font-bold rounded-lg ${authMode === 'register' ? 'bg-emerald-600 text-white' : 'text-slate-400'}`}>
-              Create Account
-            </button>
-          </div>
-
-          <form onSubmit={handleAuthSubmit} className="mt-5 space-y-4">
-            {authMode === 'register' && (
-              <div>
-                <label className="text-xs text-slate-400 block mb-1">Full Name</label>
-                <input type="text" required value={authForm.full_name} onChange={(e) => setAuthForm({ ...authForm, full_name: e.target.value })} className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm" />
-              </div>
-            )}
-            <div>
-              <label className="text-xs text-slate-400 block mb-1">Username</label>
-              <div className="relative">
-                <User className="w-4 h-4 text-slate-500 absolute left-3.5 top-3" />
-                <input type="text" required value={authForm.username} onChange={(e) => setAuthForm({ ...authForm, username: e.target.value })} className="w-full bg-slate-950 border border-slate-700 rounded-xl pl-10 pr-3.5 py-2.5 text-sm" />
-              </div>
+          <form onSubmit={submitAuth} className="p-7 space-y-4">
+            <div className="flex bg-[#F3F6F4] p-1 rounded-full">
+              <button type="button" onClick={() => setAuthMode("login")} className={`flex-1 py-2 rounded-full text-xs font-bold ${authMode === "login" ? "bg-[#1B4332] text-white" : "text-[#5E7368]"}`}>පිවිසෙන්න / Login</button>
+              <button type="button" onClick={() => setAuthMode("register")} className={`flex-1 py-2 rounded-full text-xs font-bold ${authMode === "register" ? "bg-[#1B4332] text-white" : "text-[#5E7368]"}`}>ලියාපදිංචිය / Register</button>
             </div>
-            <div>
-              <label className="text-xs text-slate-400 block mb-1">Password</label>
-              <div className="relative">
-                <Lock className="w-4 h-4 text-slate-500 absolute left-3.5 top-3" />
-                <input type="password" required value={authForm.password} onChange={(e) => setAuthForm({ ...authForm, password: e.target.value })} className="w-full bg-slate-950 border border-slate-700 rounded-xl pl-10 pr-3.5 py-2.5 text-sm" />
-              </div>
-            </div>
-            {authError && <div className="text-xs text-rose-400 bg-rose-950/40 border border-rose-800/50 rounded-xl p-3">{authError}</div>}
-            <button type="submit" disabled={authLoading} className="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-3 rounded-xl">
-              {authLoading ? 'Signing in...' : authMode === 'login' ? 'Sign In' : 'Register & Enter'}
-            </button>
+            {authErr && <div className="p-3 rounded-2xl bg-red-50 text-red-700 text-xs font-semibold">{authErr}</div>}
+            <input required value={authForm.username} onChange={(e) => setAuthForm({ ...authForm, username: e.target.value })} placeholder="Username (gavindu)" className="w-full px-4 py-2.5 rounded-2xl bg-[#F3F6F4] border text-sm" />
+            {authMode === "register" && <input required value={authForm.full_name} onChange={(e) => setAuthForm({ ...authForm, full_name: e.target.value })} placeholder="Full Name / සම්පූර්ණ නම" className="w-full px-4 py-2.5 rounded-2xl bg-[#F3F6F4] border text-sm" />}
+            <input required type="password" value={authForm.password} onChange={(e) => setAuthForm({ ...authForm, password: e.target.value })} placeholder="Password" className="w-full px-4 py-2.5 rounded-2xl bg-[#F3F6F4] border text-sm" />
+            <button type="submit" className="w-full py-3 rounded-full bg-[#1B4332] text-white font-bold text-sm">{authMode === "login" ? "පිවිසෙන්න / Sign In" : "ගිණුම සාදන්න / Register"}</button>
           </form>
         </div>
       </div>
     );
   }
 
-  return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 font-sans p-4 md:p-6">
-      <header className="max-w-7xl mx-auto flex flex-col md:flex-row md:items-center justify-between gap-4 pb-6 border-b border-slate-800">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <span className="px-2.5 py-1 text-xs font-bold uppercase bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 rounded-full">
-              Plug & Play Auto-Discovery • Zero Demo Data
-            </span>
-            <span className="text-xs text-slate-400">Operator: <strong className="text-slate-200">{currentUser.full_name}</strong></span>
+  // --- ONBOARDING WHEN NO GREENHOUSE ---
+  if (ghLoaded && ghs.length === 0) {
+    return (
+      <div className="min-h-screen flex items-center justify-center p-4 bg-[#DCE3DF]">
+        <div className="w-full max-w-lg bg-white rounded-[2rem] shadow-2xl overflow-hidden">
+          <div className="greenish-hero text-white p-7">
+            <div className="flex justify-between items-center mb-3">
+              <div className="flex items-center gap-2"><div className="w-9 h-9 rounded-xl bg-[#FBC943] text-[#142921] flex items-center justify-center"><Leaf className="w-5 h-5" /></div><span className="text-lg font-extrabold">ThuruNet • තුරුනෙට්</span></div>
+              <button onClick={logout} className="px-3 py-1 rounded-full bg-white/15 text-xs font-bold">Logout</button>
+            </div>
+            <h2 className="text-2xl font-extrabold">ආයුබෝවන් {user.full_name}! / Welcome</h2>
+            <p className="text-xs text-emerald-100 mt-1">බෝගය සහ සිටුවූ දිනය ඇතුළත් කළ සැණින් AI Auto-Pilot හරිතාගාරයේ පරිසරය ස්වයංක්‍රීයව සකස් කරයි.</p>
           </div>
-          <h1 className="text-2xl md:text-3xl font-bold mt-2 bg-gradient-to-r from-emerald-400 via-teal-300 to-cyan-400 bg-clip-text text-transparent">
-            AgriVoice: Smart Greenhouse Network
-          </h1>
+          <form onSubmit={addGh} className="p-7 space-y-4 text-xs">
+            <div className="grid grid-cols-2 gap-3">
+              <div><label className="font-bold block mb-1">බෝගය / Crop</label><input list="onb-c" required value={newGh.crop} onChange={(e) => setNewGh({ ...newGh, crop: e.target.value })} className="w-full px-3.5 py-2.5 rounded-xl bg-[#F3F6F4] border font-semibold" /><datalist id="onb-c">{crops.map((c) => <option key={c.name} value={c.name}>{c.name} ({c.best_country})</option>)}</datalist></div>
+              <div><label className="font-bold block mb-1 flex items-center gap-1"><Calendar className="w-3.5 h-3.5 text-[#2D6A4F]" /> සිටුවූ දිනය / Planted</label><input type="date" max={todayISO()} required value={newGh.planted_date} onChange={(e) => setNewGh({ ...newGh, planted_date: e.target.value })} className="w-full px-3.5 py-2.5 rounded-xl bg-[#F3F6F4] border font-semibold" /></div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <input required value={newGh.name} onChange={(e) => setNewGh({ ...newGh, name: e.target.value })} placeholder="Greenhouse Name" className="px-3.5 py-2.5 rounded-xl bg-[#F3F6F4] border" />
+              <input type="number" min="1" required value={newGh.plant_count} onChange={(e) => setNewGh({ ...newGh, plant_count: e.target.value })} placeholder="Plant Count" className="px-3.5 py-2.5 rounded-xl bg-[#F3F6F4] border" />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <input required value={newGh.plc_ip} onChange={(e) => setNewGh({ ...newGh, plc_ip: e.target.value })} placeholder="ESP32 PLC IP" className="px-3.5 py-2.5 rounded-xl bg-[#F3F6F4] border font-mono" />
+              <input required value={newGh.location} onChange={(e) => setNewGh({ ...newGh, location: e.target.value })} placeholder="Location" className="px-3.5 py-2.5 rounded-xl bg-[#F3F6F4] border" />
+            </div>
+            <button type="submit" disabled={creating} className="w-full py-3.5 rounded-full bg-[#1B4332] text-white font-extrabold text-sm flex items-center justify-center gap-2"><Bot className="w-5 h-5 text-[#FBC943]" />{creating ? "..." : "AI Auto-Pilot ආරම්භ කරන්න / Launch"}</button>
+          </form>
         </div>
+      </div>
+    );
+  }
 
-        <div className="flex items-center gap-3">
-          <button onClick={() => setShowAddModal(true)} className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold px-4 py-2.5 rounded-xl">
-            <Plus className="w-4 h-4" /> Add New Greenhouse
-          </button>
-          <button onClick={handleLogout} className="flex items-center gap-1.5 bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700 px-3.5 py-2.5 rounded-xl text-xs font-semibold">
-            <LogOut className="w-4 h-4 text-rose-400" /> Logout
-          </button>
-        </div>
-      </header>
+  const plan = tel?.climate_plan || gh?.climate_plan;
+  const fert = plan?.fertigation, cl = plan?.climate, yf = tel?.yield_forecast, ap = tel?.autopilot_status;
+  const autoPilotOn = tel?.auto_pilot ?? gh?.auto_pilot ?? true, online = Boolean(tel?.online), sc = tel?.sensors_connected || {}, alerts = tel?.alerts || [];
+  const tempRule = rules.find((r) => r.sensor.toLowerCase().includes("temp"));
+  const waterRule = rules.find((r) => r.sensor.toLowerCase().includes("water") || r.sensor.toLowerCase().includes("soil"));
+  const lightRule = rules.find((r) => r.sensor.toLowerCase().includes("light"));
+  const conditionChartData = cl ? [
+    { name: t("උෂ්ණත්වය °C", "Temp °C"), Optimal: cl.temp_max_c, RuleTrigger: tempRule ? Number(tempRule.threshold) : cl.fan_trigger_c, Live: tel?.temperature ?? 0 },
+    { name: t("ජලය %", "Water %"), Optimal: cl.water_min_pct, RuleTrigger: waterRule ? Number(waterRule.threshold) : cl.water_min_pct, Live: tel?.water_level ?? 0 },
+    { name: t("ආලෝකය kLx", "Light kLx"), Optimal: +(cl.shade_trigger_lux / 1000).toFixed(1), RuleTrigger: lightRule ? +(Number(lightRule.threshold) / 1000).toFixed(1) : +(cl.shade_trigger_lux / 1000).toFixed(1), Live: tel?.light_lux != null ? +(tel.light_lux / 1000).toFixed(1) : 0 },
+  ] : [];
 
-      {!loadingFleet && greenhouses.length === 0 ? (
-        <div className="max-w-xl mx-auto mt-16 bg-slate-900 border border-slate-800 rounded-3xl p-8 text-center">
-          <Sprout className="w-10 h-10 text-emerald-400 mx-auto mb-3" />
-          <h2 className="text-xl font-bold">No Physical Greenhouses Registered</h2>
-          <p className="text-sm text-slate-400 mt-2">Add your greenhouse and link your ESP32 Micro-PLC IP to auto-detect wired sensors and relays.</p>
-          <button onClick={() => setShowAddModal(true)} className="mt-6 inline-flex items-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-6 py-3 rounded-xl">
-            <Plus className="w-5 h-5" /> Add Your First Greenhouse
-          </button>
-        </div>
-      ) : (
-        <>
-          <section className="max-w-7xl mx-auto mt-6">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-3 flex items-center gap-2">
-              <Layers className="w-4 h-4 text-emerald-400" /> Registered Greenhouse Nodes ({greenhouses.length})
-            </h2>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {greenhouses.map(gh => {
-                const isSelected = activeGh && gh.id === activeGh.id;
+  return (
+    <div className="min-h-screen p-3 sm:p-6 flex justify-center">
+      <div className="w-full max-w-[1380px] bg-[#F3F6F4] rounded-[2rem] shadow-2xl overflow-hidden border border-white/70">
+        {/* HERO */}
+        <header className="greenish-hero text-white px-5 sm:px-8 pt-5 pb-24 rounded-b-[2.5rem]">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-[#FBC943] text-[#142921] flex items-center justify-center shadow"><Leaf className="w-5 h-5" /></div>
+              <div>
+                <span className="text-xl font-extrabold tracking-tight">{lang === "si" ? "තුරුනෙට්" : "ThuruNet"}</span>
+                {lang === "both" && <span className="ml-2 text-xs font-bold bg-white/15 px-2.5 py-0.5 rounded-full">තුරුනෙට්</span>}
+              </div>
+            </div>
+
+            <nav className="flex flex-wrap gap-1">
+              {[
+                { id: "dashboard", l: t("ඩෑෂ්බෝඩ්", "Dashboard"), i: LayoutDashboard },
+                { id: "disease", l: t("ලෙඩ රෝග & මැප්", "Disease AI"), i: Bug, badge: diseaseAlerts.length },
+                { id: "analytics", l: t("ප්‍රස්තාර", "Charts"), i: BarChart3 },
+                { id: "cameras", l: t("කැමරා 6", "Cameras"), i: Sliders },
+                { id: "history", l: t("ඉතිහාසය", "History"), i: ClipboardList },
+              ].map((n) => {
+                const I = n.i;
                 return (
-                  <div
-                    key={gh.id}
-                    onClick={() => setSelectedId(gh.id)}
-                    className={`cursor-pointer rounded-2xl p-4 border transition-all relative group ${
-                      isSelected ? 'bg-slate-900 border-emerald-500 ring-1 ring-emerald-500/40' : 'bg-slate-900/40 border-slate-800 hover:border-slate-700'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between pr-6">
-                      <div>
-                        <h3 className="font-bold text-slate-100">{gh.name}</h3>
-                        <p className="text-xs text-slate-400 mt-0.5">{gh.location} • PLC: {gh.plc_ip}</p>
-                      </div>
-                      <span className="text-[11px] px-2 py-0.5 rounded font-mono bg-slate-800 text-cyan-300">ID:{gh.slave_id}</span>
-                    </div>
-                    <button onClick={(e) => handleDeleteGreenhouse(gh.id, e)} className="absolute top-3.5 right-3 text-slate-600 hover:text-rose-400 opacity-0 group-hover:opacity-100">
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                    <div className="mt-3 flex items-center gap-2 text-xs">
-                      <span className="px-2 py-0.5 rounded bg-slate-800 text-teal-300">🌱 {gh.crop}</span>
-                      <span className="px-2 py-0.5 rounded bg-slate-800 text-cyan-300">🌍 {gh.country}</span>
-                      <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300">Day {gh.growth_day}</span>
-                    </div>
-                  </div>
+                  <button key={n.id} onClick={() => setTab(n.id)} className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-bold transition ${tab === n.id ? "bg-white/15 text-[#FBC943]" : "text-white/80 hover:bg-white/10"}`}>
+                    <I className="w-4 h-4" /> {n.l}
+                    {n.badge > 0 && <span className="px-1.5 py-0.2 rounded-full bg-red-500 text-white text-[10px] font-black">{n.badge}</span>}
+                  </button>
                 );
               })}
+            </nav>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <span className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-bold ${online ? "bg-emerald-400/25 text-emerald-100" : "bg-red-500/30 text-red-100"}`}>
+                {online ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
+                {online ? t("PLC සම්බන්ධයි", "PLC Online") : t("PLC සම්බන්ධ නැත", "PLC Offline")}
+              </span>
+              <div className="flex bg-white/15 p-0.5 rounded-full text-[11px] font-bold">
+                {[{ id: "both", l: "සිං+EN" }, { id: "si", l: "සිං" }, { id: "en", l: "EN" }].map((b) => (
+                  <button key={b.id} onClick={() => setLang(b.id)} className={`px-2.5 py-1 rounded-full ${lang === b.id ? "bg-[#FBC943] text-[#142921]" : "text-white/85"}`}>{b.l}</button>
+                ))}
+              </div>
+              <button onClick={() => setModal(true)} className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full bg-[#FBC943] text-[#142921] text-xs font-extrabold shadow"><Plus className="w-3.5 h-3.5" /> {t("හරිතාගාරයක්", "Add GH")}</button>
+              <button onClick={logout} className="p-2 rounded-full bg-white/15 hover:bg-red-500/40"><LogOut className="w-4 h-4" /></button>
             </div>
-          </section>
+          </div>
 
-          {activeGh && (
-            <main className="max-w-7xl mx-auto mt-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
-              {/* LEFT 7 COLS */}
-              <div className="lg:col-span-7 space-y-6">
-                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
-                  <div className="flex items-center justify-between pb-4 border-b border-slate-800">
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            {ghs.map((g) => (
+              <div key={g.id} className={`inline-flex items-center rounded-full text-xs font-bold overflow-hidden ${gh?.id === g.id ? "bg-white text-[#142921] shadow" : "bg-white/10 text-white/90"}`}>
+                <button onClick={() => setGhId(g.id)} className="px-3.5 py-1.5">{g.name} • {g.crop} ({t(`දින ${g.growth_day}`, `Day ${g.growth_day}`)})</button>
+                <button onClick={() => deleteGh(g.id)} className="pr-2.5 pl-1 py-1.5 opacity-60 hover:opacity-100 hover:text-red-600"><Trash2 className="w-3.5 h-3.5" /></button>
+              </div>
+            ))}
+          </div>
+
+          <div className="mt-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+            <div className="lg:col-span-7">
+              <h1 className="text-3xl font-semibold">{gh ? gh.name : "ThuruNet"}</h1>
+              {plan && <p className="text-xs text-emerald-100 mt-1">{t("අනුකරණ දේශගුණය:", "Emulating:")} <b>{plan.emulated_country}</b> • {plan.crop} ({plan.growth_stage}, {t(`දින ${plan.growth_day}`, `Day ${plan.growth_day}`)})</p>}
+              <div className="mt-5 flex flex-wrap gap-7">
+                <div><p className="text-xs text-white/75 flex items-center gap-1"><Thermometer className="w-3.5 h-3.5 text-[#FBC943]" /> {t("උෂ්ණත්වය", "Temperature")}</p><p className="text-2xl font-bold mt-1">{tel?.temperature != null ? `${tel.temperature}°C` : <span className="text-sm text-amber-200">{t("සම්බන්ධ කර නැත", "Not Connected")}</span>}</p></div>
+                <div><p className="text-xs text-white/75 flex items-center gap-1"><Droplets className="w-3.5 h-3.5 text-[#FBC943]" /> {t("ජලය / තෙතමනය", "Water / Moisture")}</p><p className="text-2xl font-bold mt-1">{tel?.water_level != null ? `${tel.water_level}%` : <span className="text-sm text-amber-200">{t("සම්බන්ධ කර නැත", "Not Connected")}</span>}</p></div>
+                <div><p className="text-xs text-white/75 flex items-center gap-1"><Sun className="w-3.5 h-3.5 text-[#FBC943]" /> {t("ආලෝකය", "Light")}</p><p className="text-2xl font-bold mt-1">{tel?.light_lux != null ? `${tel.light_lux} Lux` : <span className="text-sm text-amber-200">{t("සම්බන්ධ කර නැත", "Not Connected")}</span>}</p></div>
+              </div>
+            </div>
+
+            <div className="lg:col-span-5 bg-white/10 backdrop-blur-md border border-white/20 rounded-3xl p-4">
+              <div className="flex justify-between text-xs mb-2.5"><span className="font-bold">{t("Hardware සෙන්සර්", "Hardware Sensors")} ({gh?.plc_ip || "—"})</span><span>Mask: {tel?.hw_mask ?? 0}</span></div>
+              <div className="grid grid-cols-4 gap-2 text-center text-[11px]">
+                {[{ l: "Temp G4", ok: sc.temp_sensor }, { l: "LDR G34", ok: sc.ldr_sensor }, { l: "Water G35", ok: sc.water_sensor }, { l: "Aux G14", ok: sc.aux_switch }].map((s) => (
+                  <div key={s.l} className={`rounded-2xl py-2 font-bold ${s.ok ? "bg-emerald-400/25 text-emerald-100" : "bg-black/25 text-white/60"}`}><div>{s.l}</div><div className="text-[10px]">{s.ok ? t("සම්බන්ධයි", "OK") : t("නැත", "N/C")}</div></div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </header>
+
+        {/* MAIN CONTENT */}
+        <main className="px-5 sm:px-8 pb-8 -mt-16 relative z-10 space-y-5">
+          {tab === "dashboard" && (
+            <>
+              {ap && (
+                <div className="bg-white rounded-3xl p-5 shadow-lg border-2 border-[#2D6A4F]/30">
+                  <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+                    <div className="flex items-center gap-3">
+                      <div className={`w-11 h-11 rounded-2xl flex items-center justify-center ${autoPilotOn ? "bg-[#1B4332] text-[#FBC943]" : "bg-gray-200 text-gray-500"}`}><Bot className="w-6 h-6" /></div>
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h2 className="text-base font-extrabold">{t("තුරුනෙට් ස්වයංක්‍රීය පරිසර පාලකය (AI Auto-Pilot)", "ThuruNet Autonomous AI Controller")}</h2>
+                          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800">{ap.state} • {ap.last_sync}</span>
+                        </div>
+                        <p className="text-xs text-[#4D6357]">{t(ap.summary_si, ap.summary_en)}</p>
+                      </div>
+                    </div>
                     <div className="flex items-center gap-2">
-                      <Cpu className="w-5 h-5 text-cyan-400" />
-                      <h2 className="font-bold text-lg">Autonomous Agronomic AI Engine</h2>
+                      <button onClick={() => setTab("disease")} className="px-3.5 py-2 rounded-full bg-red-50 hover:bg-red-100 text-red-700 text-xs font-bold inline-flex items-center gap-1.5 border border-red-200">
+                        <Bug className="w-3.5 h-3.5" /> {t("රෝග සිතියම", "Disease Map")} {diseaseAlerts.length > 0 && `(${diseaseAlerts.length})`}
+                      </button>
+                      <button onClick={forceSync} disabled={syncingAuto} className="px-3.5 py-2 rounded-full bg-[#E6ECE8] text-xs font-bold inline-flex items-center gap-1"><RefreshCw className={`w-3.5 h-3.5 ${syncingAuto ? "animate-spin" : ""}`} /> Sync</button>
+                      <button onClick={toggleAutoPilot} className={`px-4 py-2 rounded-full text-xs font-extrabold inline-flex items-center gap-1 ${autoPilotOn ? "bg-[#1B4332] text-white" : "bg-gray-300 text-gray-800"}`}><Power className="w-3.5 h-3.5" /> {autoPilotOn ? "Auto: ON" : "Auto: OFF"}</button>
                     </div>
-                    <button onClick={() => runAutonomousAI()} disabled={aiLoading} className="flex items-center gap-1.5 text-xs font-semibold bg-cyan-600 hover:bg-cyan-500 px-3 py-1.5 rounded-lg">
-                      <RefreshCw className={`w-3.5 h-3.5 ${aiLoading ? 'animate-spin' : ''}`} />
-                      {aiLoading ? 'Syncing...' : 'Sync AI & Weather'}
-                    </button>
                   </div>
+                  {ap.decisions?.length > 0 && (
+                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+                      {ap.decisions.map((d, i) => (
+                        <div key={i} className={`rounded-2xl p-3 border text-xs ${d.status === "ADJUSTED" ? "bg-[#FEF3C7] border-[#F59E0B]" : d.status === "ACTIVE" ? "bg-[#E8F8EF] border-[#34D399]" : "bg-[#F8FAF9] border-[#E2EAE5]"}`}>
+                          <div className="flex justify-between font-black text-[11px] mb-1"><span>{d.channel}</span><span className="px-2 rounded-full bg-white border text-[10px]">{d.status}</span></div>
+                          <p className="text-[11px] font-semibold">{t(d.si, d.en)}</p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-4">
-                    <div>
-                      <label className="text-xs text-slate-400 block mb-1">Plant Culture</label>
-                      <input type="text" value={activeGh.crop} onChange={(e) => setGreenhouses(prev => prev.map(g => g.id === activeGh.id ? { ...g, crop: e.target.value } : g))} className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm" />
-                    </div>
-                    <div>
-                      <label className="text-xs text-slate-400 block mb-1">Country / Climate</label>
-                      <select value={activeGh.country} onChange={(e) => runAutonomousAI(activeGh.crop, e.target.value, activeGh.growth_day)} className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm">
-                        <option value="Sri Lanka">Sri Lanka</option>
-                        <option value="Japan">Japan</option>
-                        <option value="Netherlands">Netherlands</option>
-                        <option value="Iran">Iran</option>
-                        <option value="Thailand">Thailand</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="text-xs text-slate-400 block mb-1">Growth Day ({activeGh.growth_day})</label>
-                      <input type="range" min="1" max="150" value={activeGh.growth_day} onChange={(e) => setGreenhouses(prev => prev.map(g => g.id === activeGh.id ? { ...g, growth_day: Number(e.target.value) } : g))} onMouseUp={() => runAutonomousAI()} className="w-full accent-emerald-500 mt-2" />
-                    </div>
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                <div className="lg:col-span-5 bg-[#0D2218] text-white rounded-3xl p-5 shadow-lg">
+                  <div className="flex justify-between mb-2">
+                    <div><h2 className="text-base font-bold flex items-center gap-1.5"><TrendingUp className="w-4 h-4 text-[#FBC943]" />{t("අපේක්ෂිත මුළු අස්වැන්න", "Expected Total Yield")}</h2><p className="text-[11px] text-white/65">{yf ? (lang === "en" ? yf.basis_en : yf.basis_si) : ""}</p></div>
+                    {yf && <div className="text-right"><span className="px-3 py-1 rounded-full bg-[#FBC943] text-[#142921] text-xs font-black">{yf.projected_total_yield} {yf.yield_unit}</span><span className="block text-[10px] text-emerald-300 mt-1">Max: {yf.optimal_total_yield} ({yf.efficiency_pct}%)</span></div>}
                   </div>
-
-                  <div className="mt-4 p-3 rounded-xl bg-cyan-950/30 border border-cyan-800/40 flex items-start gap-3 text-xs">
-                    <CheckCircle2 className="w-5 h-5 text-cyan-400 shrink-0" />
-                    <div><strong className="text-cyan-300">AI PROFILE: </strong>{activeGh.daily_summary}</div>
-                  </div>
+                  <div className="h-44"><ResponsiveContainer width="100%" height="100%"><AreaChart data={yf?.curve || []} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}><XAxis dataKey="day" stroke="#85A693" fontSize={10} /><YAxis stroke="#85A693" fontSize={10} /><Tooltip contentStyle={{ backgroundColor: "#16302A", border: "none", borderRadius: "12px" }} /><Area type="monotone" dataKey="optimal_yield" name="Optimal" stroke="#FBC943" strokeDasharray="4 4" fill="none" /><Area type="monotone" dataKey="projected_yield" name="Projected" stroke="#6EE7B7" fill="#4ADE80" fillOpacity={0.25} strokeWidth={2.5} /></AreaChart></ResponsiveContainer></div>
                 </div>
 
-                {/* AUTOMATION RULES */}
-                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
-                  <h2 className="font-bold text-lg mb-1">Automation Rules (Voice, Text, or Block Builder)</h2>
-                  <p className="text-xs text-slate-400 mb-4">Automatically triggers wired relays when auto-detected sensors cross thresholds.</p>
-
-                  <div className="flex gap-2">
-                    <button onClick={startVoiceInput} className={`p-3 rounded-xl border ${isListening ? 'bg-rose-600 border-rose-400 animate-pulse' : 'bg-slate-800 border-slate-700'}`}>
-                      {isListening ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5 text-emerald-400" />}
-                    </button>
-                    <input type="text" value={commandInput} onChange={(e) => setCommandInput(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && handleNaturalCommand(commandInput)} placeholder='e.g., "Soil moisture 30 adu nam water pump danna"' className="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-4 text-sm" />
-                    <button onClick={() => handleNaturalCommand(commandInput)} className="bg-emerald-600 hover:bg-emerald-500 px-4 rounded-xl font-semibold text-sm flex items-center gap-1.5">
-                      <Send className="w-4 h-4" /> Save
-                    </button>
-                  </div>
-
-                  {/* SMART CONTEXT-AWARE BLOCK BUILDER */}
-                  <div className="mt-4 pt-4 border-t border-slate-800 flex flex-wrap items-center gap-2 bg-slate-950 p-3 rounded-xl">
-                    <span className="text-xs font-bold text-emerald-400">WHEN</span>
-                    <select value={blockSensor} onChange={(e) => handleBlockSensorChange(e.target.value)} className="bg-slate-800 text-xs rounded-lg px-2.5 py-1.5">
-                      <option value="Temperature">Temperature</option>
-                      <option value="Light">Light</option>
-                      <option value="Soil Moisture">Soil Moisture</option>
-                    </select>
-                    <select value={blockOperator} onChange={(e) => setBlockOperator(e.target.value)} className="bg-slate-800 text-xs rounded-lg px-2.5 py-1.5">
-                      <option value=">">&gt;</option>
-                      <option value="<">&lt;</option>
-                    </select>
-                    <input type="number" value={blockThreshold} onChange={(e) => setBlockThreshold(e.target.value)} className="w-20 bg-slate-800 text-xs rounded-lg px-2.5 py-1.5" />
-                    <span className="text-xs font-bold text-cyan-400">THEN</span>
-                    <select value={blockDevice} onChange={(e) => handleBlockDeviceChange(e.target.value)} className="bg-slate-800 text-xs rounded-lg px-2.5 py-1.5">
-                      <option value="Cooling fan">Cooling fan</option>
-                      <option value="Water pump">Water pump</option>
-                      <option value="Shade net">Shade net</option>
-                    </select>
-                    <select value={blockAction} onChange={(e) => setBlockAction(e.target.value)} className="bg-slate-800 text-xs rounded-lg px-2.5 py-1.5">
-                      {blockDevice === 'Shade net' ? (
-                        <>
-                          <option value="CLOSE">CLOSE</option>
-                          <option value="OPEN">OPEN</option>
-                        </>
-                      ) : (
-                        <>
-                          <option value="ON">ON</option>
-                          <option value="OFF">OFF</option>
-                        </>
-                      )}
-                    </select>
-                    <button onClick={() => saveRuleToDb({
-                      source: 'Block Rule',
-                      sensor: blockSensor,
-                      operator: blockOperator,
-                      threshold: Number(blockThreshold),
-                      unit: blockSensor === 'Temperature' ? '°C' : (blockSensor === 'Soil Moisture' ? '%' : 'Lux'),
-                      device: blockDevice,
-                      action: blockAction,
-                      qos: 'HIGH'
-                    })} className="ml-auto bg-teal-600 hover:bg-teal-500 text-xs font-bold px-3 py-1.5 rounded-lg">
-                      + Add Rule
-                    </button>
-                  </div>
-
-                  <div className="mt-4 space-y-2">
-                    {(activeGh.rules || []).map(rule => (
-                      <div key={rule.id} className="flex items-center justify-between bg-slate-950 border border-slate-800 px-3.5 py-2.5 rounded-xl text-xs">
-                        <div>
-                          <span className="px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 font-semibold mr-2">{rule.source}</span>
-                          When <strong>{rule.sensor}</strong> {rule.operator} <strong>{rule.threshold}{rule.unit}</strong> → <strong>{rule.device} {rule.action}</strong>
-                        </div>
-                        <button onClick={() => handleDeleteRule(rule.id)} className="text-slate-500 hover:text-rose-400"><Trash2 className="w-4 h-4" /></button>
-                      </div>
+                <div className="lg:col-span-3 bg-[#FBC943] text-[#142921] rounded-3xl p-5 shadow-lg">
+                  <div className="flex justify-between items-center mb-3"><h2 className="text-base font-bold">{t("දැනුම්දීම් (රෝග + PLC)", "Live Alerts")}</h2><span className="text-xs font-extrabold bg-white/60 px-2.5 py-0.5 rounded-full">{alerts.length}</span></div>
+                  <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
+                    {alerts.length === 0 ? <div className="bg-white/70 rounded-2xl p-3 text-xs font-bold flex items-center gap-2"><CheckCircle2 className="w-4 h-4 text-emerald-700" />{t("සියල්ල සාමාන්‍යයි.", "All optimal.")}</div> : alerts.map((a, i) => (
+                      <div key={i} onClick={() => a.zone_key && setTab("disease")} className="cursor-pointer bg-white/85 rounded-2xl p-2.5 text-xs"><p className="font-extrabold flex items-center gap-1"><AlertTriangle className="w-3.5 h-3.5 text-red-600 shrink-0" />{t(a.title_si || a.title, a.title_en || a.title)}</p><p className="text-[11px] opacity-80 mt-0.5">{t(a.detail_si || a.detail, a.detail_en || a.detail)}</p></div>
                     ))}
                   </div>
                 </div>
+
+                <div className="lg:col-span-4 bg-[#E6ECE8] rounded-3xl p-5 shadow-lg flex flex-col justify-between gap-3">
+                  {fert && (
+                    <div className={`rounded-2xl p-3.5 text-[11px] ${fert.disease_adjusted ? "bg-[#FFFBEB] border-2 border-[#F59E0B]" : "bg-white"}`}>
+                      <div className="flex justify-between font-extrabold text-[#1B4332] mb-2">
+                        <span>{fert.disease_adjusted ? t("රෝග අනුව Adjust කළ පොහොර", "Disease-Adjusted Feed") : t(`ස්වයංක්‍රීය පොහොර (${fert.plant_count} පැළ)`, `Auto-Fertigation (${fert.plant_count})`)}</span>
+                        <span className="bg-[#E2F4EA] px-2 rounded-full">NPK {fert.npk_ratio}</span>
+                      </div>
+                      <div className="grid grid-cols-3 gap-1.5 text-center">
+                        <div className="bg-[#F3F6F4] rounded-xl py-1.5">Albert's<div className="font-extrabold text-xs">{fert.daily_alberts_grams}g</div></div>
+                        <div className="bg-[#F3F6F4] rounded-xl py-1.5">{t("වාර", "Doses")}<div className="font-extrabold text-xs">{fert.doses_per_day}x ({fert.grams_per_dose}g)</div></div>
+                        <div className="bg-[#F3F6F4] rounded-xl py-1.5">pH / EC<div className="font-extrabold text-xs">{fert.target_ph}/{fert.target_ec_ms}</div></div>
+                      </div>
+                      <p className="text-[10px] text-[#4D6357] mt-1.5 font-semibold">{t(fert.condition_note_si, fert.condition_note_en)}</p>
+                    </div>
+                  )}
+
+                  <div className="bg-[#0D2218] text-white rounded-2xl p-3.5">
+                    <div className="flex justify-between items-center mb-2">
+                      <span className="text-xs font-bold flex items-center gap-1.5"><Mic className="w-3.5 h-3.5 text-[#FBC943]" /> {t("තුරුනෙට් වොයිස් පාලනය", "ThuruNet Voice")}</span>
+                      <button onClick={startMic} className={`px-3 py-1 rounded-full text-[11px] font-extrabold inline-flex items-center gap-1 ${listening ? "bg-red-500 animate-pulse" : "bg-[#FBC943] text-[#142921]"}`}>{listening ? <MicOff className="w-3 h-3" /> : <Mic className="w-3 h-3" />}{listening ? "..." : t("කතා කරන්න", "Speak")}</button>
+                    </div>
+                    <div className="flex gap-1.5">
+                      <input value={voiceTxt} onChange={(e) => setVoiceTxt(e.target.value)} onKeyDown={(e) => e.key === "Enter" && runVoice(voiceTxt)} placeholder="'ෆෑන් ඔන් කරන්න' / 'Turn on pump'" className="flex-1 px-3 py-1.5 rounded-xl bg-white/10 text-xs outline-none" />
+                      <button onClick={() => runVoice(voiceTxt)} className="px-3 py-1.5 rounded-xl bg-[#2D6A4F]"><Send className="w-3.5 h-3.5" /></button>
+                    </div>
+                    {voiceRes && <p className={`text-[11px] mt-1.5 ${voiceRes.ok ? "text-emerald-300" : "text-amber-300"}`}>{t(voiceRes.message_si, voiceRes.message_en)}</p>}
+                  </div>
+                </div>
               </div>
 
-              {/* RIGHT 5 COLS: DYNAMIC PLUG & PLAY AUTO-DISCOVERY */}
-              <div className="lg:col-span-5 space-y-6">
-                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
-                  <div className="flex items-center justify-between mb-3">
-                    <h2 className="font-bold text-lg flex items-center gap-2">
-                      <Server className="w-5 h-5 text-emerald-400" /> Auto-Detected Hardware I/O
-                    </h2>
-                    <span className={`px-2.5 py-1 rounded-full text-xs font-bold flex items-center gap-1.5 ${
-                      hwStatus.online ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/40' : 'bg-rose-500/15 text-rose-400 border border-rose-500/40'
-                    }`}>
-                      {hwStatus.online ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
-                      {hwStatus.online ? 'PLC ONLINE' : 'PLC OFFLINE'}
-                    </span>
-                  </div>
-
-                  {!hwStatus.online ? (
-                    <div className="p-4 rounded-xl bg-rose-950/30 border border-rose-800/50 text-xs text-rose-300 flex items-start gap-2.5">
-                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                      <div>
-                        <div className="font-bold">Waiting for ESP32 Micro-PLC ({activeGh.plc_ip})</div>
-                        <p className="mt-1 text-rose-200/80">{hwStatus.message}</p>
-                      </div>
-                    </div>
-                  ) : (
-                    <>
-                      <div className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">
-                        Auto-Detected Sensors ({hwStatus.detected_sensors.length})
-                      </div>
-                      {hwStatus.detected_sensors.length === 0 ? (
-                        <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-400 mb-4">
-                          PLC Online, but no physical sensors detected on terminals X0, AI0, or AI1 yet. Connect a sensor to auto-appear here.
-                        </div>
-                      ) : (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
-                          {hwStatus.detected_sensors.map(s => (
-                            <div key={s.key} className="bg-slate-950 border border-emerald-500/30 rounded-xl p-3.5">
-                              <div className="flex items-center justify-between text-xs text-slate-400">
-                                <span className="flex items-center gap-1.5 font-semibold text-slate-200">
-                                  {s.key === 'Temperature' && <Thermometer className="w-3.5 h-3.5 text-amber-400" />}
-                                  {s.key === 'Light' && <Sun className="w-3.5 h-3.5 text-yellow-400" />}
-                                  {s.key === 'Soil Moisture' && <Droplets className="w-3.5 h-3.5 text-cyan-400" />}
-                                  {s.name}
-                                </span>
-                              </div>
-                              <div className="text-2xl font-bold text-emerald-400 mt-1.5">
-                                {s.value} <span className="text-sm font-normal text-slate-400">{s.unit}</span>
-                              </div>
-                              <div className="text-[10px] text-slate-500 mt-1 font-mono">{s.pin} • AUTO-DETECTED</div>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-
-                      <div className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">
-                        Auto-Detected Relays & Actuators ({hwStatus.detected_actuators.length})
-                      </div>
-                      <div className="space-y-2.5">
-                        {hwStatus.detected_actuators.map(act => {
-                          const isOn =
-                            act.key === 'fan' ? hwStatus.actuators_state?.fan_on :
-                            act.key === 'pump' ? hwStatus.actuators_state?.pump_on :
-                            hwStatus.actuators_state?.shade_closed;
-                          return (
-                            <div key={act.key} className="flex items-center justify-between bg-slate-950 border border-slate-800 p-3 rounded-xl">
-                              <div>
-                                <div className="text-sm font-bold">{act.name}</div>
-                                <div className="text-[11px] text-slate-400 font-mono">{act.coil} • {isOn ? 'ACTIVE (ON)' : 'IDLE (OFF)'}</div>
-                              </div>
-                              <button
-                                onClick={() => togglePhysicalRelay(act.key, !isOn)}
-                                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 ${
-                                  isOn ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                                }`}
-                              >
-                                <Power className="w-3.5 h-3.5" /> {isOn ? 'Turn OFF' : 'Turn ON'}
-                              </button>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </>
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                <div className="lg:col-span-6 bg-white rounded-3xl p-5 shadow-sm border border-[#E6ECE8]">
+                  <h2 className="text-base font-bold flex items-center gap-1.5 mb-2"><Activity className="w-4 h-4 text-[#2D6A4F]" />{t("රූල් සහ කන්ඩිෂන් ප්‍රස්තාරය", "Active Rules vs. Optimal & Live")}</h2>
+                  <div className="h-52"><ResponsiveContainer width="100%" height="100%"><BarChart data={conditionChartData}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="name" fontSize={11} /><YAxis fontSize={11} /><Tooltip /><Legend wrapperStyle={{ fontSize: "11px" }} /><Bar dataKey="Optimal" name={t("ප්‍රශස්ත", "Optimal")} fill="#2D6A4F" radius={[8, 8, 0, 0]} /><Bar dataKey="RuleTrigger" name={t("රූල්", "Rule")} fill="#FBC943" radius={[8, 8, 0, 0]} /><Bar dataKey="Live" name={t("සජීවී", "Live")} fill="#3B82F6" radius={[8, 8, 0, 0]} /></BarChart></ResponsiveContainer></div>
+                </div>
+                <div className="lg:col-span-6 bg-white rounded-3xl p-5 shadow-sm border border-[#E6ECE8]">
+                  <h2 className="text-base font-bold mb-2">{t("සජීවී සෙන්සර් ඉතිහාසය", "Live Sensor Telemetry History")}</h2>
+                  {hist.length === 0 ? <div className="h-52 flex flex-col items-center justify-center text-xs text-[#5E7368] border border-dashed rounded-2xl"><WifiOff className="w-5 h-5 mb-1 text-amber-500" />{t("සජීවී සෙන්සර් දත්ත තවම නොමැත", "No Live Sensor Readings Yet")}</div> : (
+                    <div className="h-52"><ResponsiveContainer width="100%" height="100%"><AreaChart data={hist}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="time" fontSize={10} /><YAxis fontSize={10} /><Tooltip />{cl && <ReferenceLine y={cl.temp_max_c} stroke="#EF4444" strokeDasharray="3 3" />}<Area type="monotone" dataKey="temperature" name="Temp °C" stroke="#2D6A4F" fill="#2D6A4F" fillOpacity={0.2} connectNulls /><Area type="monotone" dataKey="water_level" name="Water %" stroke="#F2A93B" fill="#FBC943" fillOpacity={0.18} connectNulls /></AreaChart></ResponsiveContainer></div>
                   )}
                 </div>
+              </div>
 
-                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
-                  <div className="flex items-center justify-between mb-2">
-                    <h2 className="font-bold text-sm flex items-center gap-2">
-                      <Terminal className="w-4 h-4 text-emerald-400" /> Live Modbus TCP Hardware Bus
-                    </h2>
-                    <span className="text-xs text-slate-400">Polls: {packetsSent}</span>
-                  </div>
-                  <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 font-mono text-[11px] text-slate-300 space-y-1.5 h-40 overflow-y-auto">
-                    {packetLogs.length === 0 ? (
-                      <div className="text-slate-500">Scanning hardware bus for {activeGh.plc_ip}...</div>
-                    ) : (
-                      packetLogs.map((log, i) => <div key={i} className="border-b border-slate-900 pb-1">{log}</div>)
-                    )}
-                  </div>
+              <div className="bg-white rounded-3xl p-5 shadow-sm border border-[#E6ECE8]">
+                <div className="flex justify-between items-center mb-3"><h2 className="text-base font-bold">{t("තුරුනෙට් Micro-PLC සෘජු පාලනය", "ThuruNet Micro-PLC Manual Control")}</h2>{plcMsg && <span className="text-xs font-bold px-3 py-1 rounded-full bg-[#F3F6F4] text-[#1B4332]">{plcMsg}</span>}</div>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                  {[{ k: "Y0_FAN", l: "Y0 Fan", p: "G26", i: Fan }, { k: "Y1_PUMP", l: "Y1 Pump", p: "G33", i: Droplets }, { k: "Y2_FERT", l: "Y2 Fert", p: "G32", i: Sparkles }, { k: "Y3_AUX", l: "Y3 Light", p: "G25", i: Zap }].map((r) => {
+                    const I = r.i, st = tel?.relays?.[r.k];
+                    return <button key={r.k} onClick={() => toggleRelay(r.k)} className={`rounded-2xl p-3.5 text-left border ${st === true ? "bg-[#1B4332] text-white" : "bg-[#F8FAF9] border-[#DCE6E0]"}`}><div className="flex justify-between mb-1.5"><I className="w-4 h-4" /><span className="text-[10px] font-extrabold px-2 rounded-full bg-black/10">{st == null ? "Offline" : st ? "ON" : "OFF"}</span></div><p className="text-xs font-bold">{r.l} ({r.p})</p></button>;
+                  })}
+                  <div className="col-span-2 sm:col-span-1 bg-[#F3F6F4] rounded-2xl p-3.5"><div className="flex justify-between text-xs font-bold"><span className="flex items-center gap-1"><Gauge className="w-4 h-4 text-[#2D6A4F]" /> Shade</span><span>{tel?.servo_angle != null ? `${tel.servo_angle}°` : "Offline"}</span></div><input type="range" min="0" max="90" value={tel?.servo_angle ?? 0} onChange={(e) => moveServo(e.target.value)} className="w-full accent-[#1B4332] mt-2" /></div>
                 </div>
               </div>
-            </main>
-          )}
-        </>
-      )}
 
-      {/* ADD GREENHOUSE MODAL */}
-      {showAddModal && (
-        <div className="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 z-50">
-          <form onSubmit={handleCreateGreenhouse} className="bg-slate-900 border border-slate-700 rounded-2xl p-6 w-full max-w-md space-y-3.5">
-            <h3 className="text-lg font-bold">Register Physical Greenhouse PLC</h3>
-            <div>
-              <label className="text-xs text-slate-400 block mb-1">Greenhouse Name</label>
-              <input type="text" required placeholder="e.g., Anuradhapura Poly-Tunnel 01" value={newGh.name} onChange={(e) => setNewGh({ ...newGh, name: e.target.value })} className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm" />
+              <BlockCodingIDE greenhouse={gh} rules={rules} onRulesChanged={syncGh} liveTemp={tel?.temperature} lang={lang} t={t} />
+            </>
+          )}
+
+          {/* DEDICATED DISEASE AI & 2D GREENHOUSE MAP TAB */}
+          {tab === "disease" && (
+            <DiseaseMapPanel
+              greenhouse={gh}
+              towers={towers}
+              diseaseAlerts={diseaseAlerts}
+              fertigation={fert}
+              onRefresh={syncGh}
+              lang={lang}
+              t={t}
+            />
+          )}
+
+          {tab === "analytics" && (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+              <div className="bg-white rounded-3xl p-6 shadow-sm"><h2 className="text-base font-bold mb-3">{t("අපේක්ෂිත අස්වනු වර්ධන වක්‍රය", "Harvest Growth Curve")} ({gh?.crop})</h2><div className="h-64"><ResponsiveContainer width="100%" height="100%"><AreaChart data={yf?.curve || []}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="day" fontSize={11} /><YAxis fontSize={11} /><Tooltip /><Legend /><Area type="monotone" dataKey="optimal_yield" name="Optimal" stroke="#F2A93B" fill="#FBC943" fillOpacity={0.18} /><Area type="monotone" dataKey="projected_yield" name="Projected" stroke="#2D6A4F" fill="#2D6A4F" fillOpacity={0.25} /></AreaChart></ResponsiveContainer></div></div>
+              <div className="bg-white rounded-3xl p-6 shadow-sm"><h2 className="text-base font-bold mb-3">{t("රූල් vs. ප්‍රශස්ත vs. සජීවී", "Active Rules vs. Optimal vs. Live")}</h2><div className="h-64"><ResponsiveContainer width="100%" height="100%"><BarChart data={conditionChartData}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="name" fontSize={11} /><YAxis fontSize={11} /><Tooltip /><Legend /><Bar dataKey="Optimal" fill="#2D6A4F" radius={[8, 8, 0, 0]} /><Bar dataKey="RuleTrigger" fill="#FBC943" radius={[8, 8, 0, 0]} /><Bar dataKey="Live" fill="#3B82F6" radius={[8, 8, 0, 0]} /></BarChart></ResponsiveContainer></div></div>
             </div>
-            <div>
-              <label className="text-xs text-slate-400 block mb-1">Location</label>
-              <input type="text" required placeholder="e.g., Anuradhapura" value={newGh.location} onChange={(e) => setNewGh({ ...newGh, location: e.target.value })} className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm" />
+          )}
+
+          {tab === "cameras" && (
+            <VisionZonePanel
+              towers={towers}
+              scanningId={scanId}
+              t={t}
+              onScanZone={async (z) => { setScanId(z); await api.scanVision(z, gh?.crop, gh?.id); setScanId(null); syncGh(); }}
+              onScanAll={async () => { setScanId("ALL"); await api.scanVision("ALL", gh?.crop, gh?.id); setScanId(null); syncGh(); }}
+              onUploadPhoto={async (z, f) => { const r = await api.uploadVisionPhoto(z, gh?.crop, f, gh?.id); if (r.ok) syncGh(); return r; }}
+            />
+          )}
+
+          {tab === "history" && (
+            <div className="bg-white rounded-3xl p-6 shadow-sm">
+              <div className="flex justify-between mb-4"><h2 className="text-base font-bold">{t("කාර්ය ඉතිහාසය", "Task & Event History")}</h2><button onClick={exportCSV} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#1B4332] text-white text-xs font-bold"><Download className="w-4 h-4" /> CSV</button></div>
+              <div className="space-y-2">{tasks.length === 0 ? <p className="text-xs text-center text-[#5E7368] py-6">{t("කාර්යයන් නොමැත.", "No tasks yet.")}</p> : tasks.map((x) => <div key={x.id} className="flex justify-between px-4 py-2.5 rounded-2xl bg-[#F8FAF9] border text-xs"><div><b>{x.title}</b><div className="text-[#5E7368]">{x.date} • {x.time} • {x.channel}</div></div><span className="px-3 py-1 rounded-full bg-[#E6ECE8] font-bold h-fit">{x.status}</span></div>)}</div>
             </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="text-xs text-slate-400 block mb-1">ESP32 Static IP Address</label>
-                <input type="text" required value={newGh.plc_ip} onChange={(e) => setNewGh({ ...newGh, plc_ip: e.target.value })} className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm font-mono" />
-              </div>
-              <div>
-                <label className="text-xs text-slate-400 block mb-1">Modbus Slave ID</label>
-                <input type="text" required value={newGh.slave_id} onChange={(e) => setNewGh({ ...newGh, slave_id: e.target.value })} className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm font-mono" />
-              </div>
+          )}
+        </main>
+      </div>
+
+      {modal && (
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+          <form onSubmit={addGh} className="bg-white rounded-3xl p-6 w-full max-w-md space-y-3 text-xs shadow-2xl">
+            <h3 className="text-base font-extrabold">{t("නව හරිතාගාරයක් එක් කරන්න", "Add Greenhouse")}</h3>
+            <input required value={newGh.name} onChange={(e) => setNewGh({ ...newGh, name: e.target.value })} placeholder="Greenhouse Name" className="w-full px-3.5 py-2.5 rounded-xl bg-[#F3F6F4] border" />
+            <div className="grid grid-cols-2 gap-2">
+              <div><label className="font-bold text-[11px] block mb-1">{t("බෝගය", "Crop")}</label><input list="wcrops" required value={newGh.crop} onChange={(e) => setNewGh({ ...newGh, crop: e.target.value })} className="w-full px-3 py-2 rounded-xl bg-[#F3F6F4] border" /><datalist id="wcrops">{crops.map((c) => <option key={c.name} value={c.name}>{c.name} ({c.best_country})</option>)}</datalist></div>
+              <div><label className="font-bold text-[11px] block mb-1">{t("සිටුවූ දිනය", "Planted")} (D{daysSince(newGh.planted_date)})</label><input type="date" max={todayISO()} required value={newGh.planted_date} onChange={(e) => setNewGh({ ...newGh, planted_date: e.target.value })} className="w-full px-3 py-2 rounded-xl bg-[#F3F6F4] border" /></div>
             </div>
-            <div className="grid grid-cols-3 gap-2">
-              <div>
-                <label className="text-xs text-slate-400 block mb-1">Crop</label>
-                <input type="text" required value={newGh.crop} onChange={(e) => setNewGh({ ...newGh, crop: e.target.value })} className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm" />
-              </div>
-              <div>
-                <label className="text-xs text-slate-400 block mb-1">Country</label>
-                <select value={newGh.country} onChange={(e) => setNewGh({ ...newGh, country: e.target.value })} className="w-full bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-2 text-sm">
-                  <option value="Sri Lanka">Sri Lanka</option>
-                  <option value="Japan">Japan</option>
-                  <option value="Netherlands">Netherlands</option>
-                  <option value="Iran">Iran</option>
-                  <option value="Thailand">Thailand</option>
-                </select>
-              </div>
-              <div>
-                <label className="text-xs text-slate-400 block mb-1">Day</label>
-                <input type="number" min="1" max="180" value={newGh.growth_day} onChange={(e) => setNewGh({ ...newGh, growth_day: e.target.value })} className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm" />
-              </div>
+            <div className="grid grid-cols-2 gap-2">
+              <input type="number" min="1" required value={newGh.plant_count} onChange={(e) => setNewGh({ ...newGh, plant_count: e.target.value })} placeholder="Plant Count" className="px-3 py-2.5 rounded-xl bg-[#F3F6F4] border" />
+              <input required value={newGh.plc_ip} onChange={(e) => setNewGh({ ...newGh, plc_ip: e.target.value })} placeholder="ESP32 PLC IP" className="px-3 py-2.5 rounded-xl bg-[#F3F6F4] border font-mono" />
             </div>
-            <div className="flex justify-end gap-2 pt-3">
-              <button type="button" onClick={() => setShowAddModal(false)} className="px-4 py-2 text-xs text-slate-400">Cancel</button>
-              <button type="submit" disabled={aiLoading} className="px-4 py-2 text-xs font-bold bg-emerald-600 hover:bg-emerald-500 rounded-xl">
-                {aiLoading ? 'Saving...' : 'Register & Connect PLC'}
-              </button>
+            <input required value={newGh.location} onChange={(e) => setNewGh({ ...newGh, location: e.target.value })} placeholder="Location" className="w-full px-3.5 py-2.5 rounded-xl bg-[#F3F6F4] border" />
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setModal(false)} className="px-4 py-2 rounded-full bg-[#E6ECE8] font-bold">{t("අවලංගු", "Cancel")}</button>
+              <button type="submit" disabled={creating} className="px-5 py-2 rounded-full bg-[#1B4332] text-white font-bold">{creating ? "..." : t("සුරකින්න", "Save")}</button>
             </div>
           </form>
         </div>
