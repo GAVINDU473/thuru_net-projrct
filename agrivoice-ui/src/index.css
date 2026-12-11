@@ -1,3 +1,7 @@
+@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+@layer base { body { @apply bg-[#DCE3DF] text-[#142921] font-sans antialiased; } }
+.greenish-hero { background: radial-gradient(circle at 85% 20%, #3E9162 0%, #246346 42%, #15382B 100%); }   

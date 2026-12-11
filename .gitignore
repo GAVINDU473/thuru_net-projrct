@@ -3,8 +3,15 @@ __pycache__/
 *.py[cod]
 *.db
 *.sqlite3
+.venv/
+venv/
+
+# Environment & Runtime Artifacts
+.env
+deployed_blocks.json
+deployed_plc_logic.py
+static/captures/
 
 # Node / React Frontend
 agrivoice-ui/node_modules/
 agrivoice-ui/dist/
-.env

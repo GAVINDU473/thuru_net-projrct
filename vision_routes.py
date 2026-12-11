@@ -1,175 +1,221 @@
 import json
 import os
+import sqlite3
 import time
-from typing import Any, Dict, List, Literal
+from datetime import datetime
+from typing import Any, Dict, List, Optional
 
-import cv2
-import numpy as np
 import requests
-from fastapi import APIRouter, File, HTTPException, Request, UploadFile
+from dotenv import load_dotenv
+from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
 from pydantic import BaseModel
 from pymodbus.client import ModbusTcpClient
 
-try:
-    from google import genai
-    from google.genai import types
-    GENAI_AVAILABLE = True
-except ImportError:
-    GENAI_AVAILABLE = False
+from disease_detector import analyze_plant_disease
 
-router = APIRouter(prefix="/api/v1", tags=["Vision AI & Block Studio"])
+load_dotenv()
 
-# --- CONFIGURATION ---
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")  # Google AI Studio Key එක මෙහි හෝ Env Var ලෙස දෙන්න
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+router = APIRouter(prefix="/api/v1", tags=["ThuruNet Disease AI & Vision"])
+DB_PATH = "agrivoice_production.db" if (not os.path.exists("thurunet_production.db") and os.path.exists("agrivoice_production.db")) else "thurunet_production.db"
 PLC_IP = os.getenv("PLC_IP", "192.168.1.150")
+PLC_PORT = int(os.getenv("PLC_PORT", "502"))
 
-# 6-Tower Greenhouse ESP32-CAM IP ලිපින
 CAMERA_NODES: Dict[str, str] = {
-    "CAM1_T1_T3_Outer": "http://192.168.1.161/capture",
-    "CAM2_T2_T4_Outer": "http://192.168.1.162/capture",
-    "CAM3_T5_T3_Outer": "http://192.168.1.163/capture",
-    "CAM4_T6_T4_Outer": "http://192.168.1.164/capture",
-    "CAM5_Center_Top": "http://192.168.1.165/capture",
-    "CAM6_Center_Bot": "http://192.168.1.166/capture",
+    "CAM1_T1_T3_Outer": os.getenv("CAM1_URL", "http://192.168.1.161/capture"),
+    "CAM2_T2_T4_Outer": os.getenv("CAM2_URL", "http://192.168.1.162/capture"),
+    "CAM3_T5_T3_Outer": os.getenv("CAM3_URL", "http://192.168.1.163/capture"),
+    "CAM4_T6_T4_Outer": os.getenv("CAM4_URL", "http://192.168.1.164/capture"),
+    "CAM5_Center_Top":  os.getenv("CAM5_URL", "http://192.168.1.165/capture"),
+    "CAM6_Center_Bot":  os.getenv("CAM6_URL", "http://192.168.1.166/capture"),
 }
+
+# Physical Greenhouse Floor Map Layout (2 Columns x 3 Rows: North -> Center -> South)
+TOWER_META = [
+    {"id": "T1", "zone_key": "CAM1_T1_T3_Outer", "name": "Tower #1", "camUrl": "CAM1", "sector_si": "උතුරු-බටහිර (NW)", "sector_en": "North-West (NW)", "row": 0, "col": 0},
+    {"id": "T2", "zone_key": "CAM2_T2_T4_Outer", "name": "Tower #2", "camUrl": "CAM2", "sector_si": "උතුරු-නැගෙනහිර (NE)", "sector_en": "North-East (NE)", "row": 0, "col": 1},
+    {"id": "T3", "zone_key": "CAM3_T5_T3_Outer", "name": "Tower #3", "camUrl": "CAM3", "sector_si": "මැද-බටහිර (CW)", "sector_en": "Center-West (CW)", "row": 1, "col": 0},
+    {"id": "T4", "zone_key": "CAM4_T6_T4_Outer", "name": "Tower #4", "camUrl": "CAM4", "sector_si": "මැද-නැගෙනහිර (CE)", "sector_en": "Center-East (CE)", "row": 1, "col": 1},
+    {"id": "T5", "zone_key": "CAM5_Center_Top",  "name": "Tower #5", "camUrl": "CAM5", "sector_si": "දකුණු-බටහිර (SW)", "sector_en": "South-West (SW)", "row": 2, "col": 0},
+    {"id": "T6", "zone_key": "CAM6_Center_Bot",  "name": "Tower #6", "camUrl": "CAM6", "sector_si": "දකුණු-නැගෙනහිර (SE)", "sector_en": "South-East (SE)", "row": 2, "col": 1},
+]
 
 CAPTURE_DIR = os.path.join("static", "captures")
 os.makedirs(CAPTURE_DIR, exist_ok=True)
-BLOCKS_STORE_FILE = "deployed_blocks.json"
-BLOCKS_CODE_FILE = "deployed_plc_logic.py"
-
 latest_zone_reports: Dict[str, Any] = {}
 
 
-class PlantDiagnosis(BaseModel):
-    plant_detected: bool
-    crop_name: str
-    growth_stage: Literal["Seedling", "Vegetative", "Harvest_Ready", "Flowering_Fruiting", "Unknown"]
-    estimated_age_days: int
-    is_healthy: bool
-    disease_or_deficiency: str
-    severity_percent: int
-    treatment_sinhala: str
-    recommended_plc_action: Literal[
-        "NONE",
-        "FAN_ON_REDUCE_HUMIDITY",
-        "WATER_PUMP_ON",
-        "FERTILIZER_CHECK",
-        "SHADE_CLOSE",
-        "ALERT_ONLY",
-    ]
+def init_vision_db():
+    conn = sqlite3.connect(DB_PATH)
+    cur = conn.cursor()
+    cur.execute("""CREATE TABLE IF NOT EXISTS vision_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, zone_id TEXT NOT NULL, crop_name TEXT,
+        growth_stage TEXT, estimated_age_days INTEGER DEFAULT 0, is_healthy INTEGER DEFAULT 1,
+        severity_percent INTEGER DEFAULT 0, disease_or_deficiency TEXT, treatment_sinhala TEXT,
+        recommended_plc_action TEXT, plc_feedback TEXT, engine TEXT, image_url TEXT,
+        created_at TEXT NOT NULL, report_json TEXT)""")
+    existing_cols = {r[1] for r in cur.execute("PRAGMA table_info(vision_logs)").fetchall()}
+    if "report_json" not in existing_cols:
+        cur.execute("ALTER TABLE vision_logs ADD COLUMN report_json TEXT")
+
+    cur.execute("""CREATE TABLE IF NOT EXISTS task_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, greenhouse_id INTEGER DEFAULT 0,
+        title TEXT NOT NULL, channel TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL)""")
+
+    cur.execute("""CREATE TABLE IF NOT EXISTS fertilizer_adjustments (
+        greenhouse_id INTEGER PRIMARY KEY,
+        active INTEGER NOT NULL DEFAULT 1,
+        source_zone TEXT,
+        disease_en TEXT,
+        disease_si TEXT,
+        alberts_multiplier REAL NOT NULL DEFAULT 1.0,
+        dose_delta INTEGER NOT NULL DEFAULT 0,
+        ec_delta REAL NOT NULL DEFAULT 0.0,
+        npk_override TEXT,
+        supplement_si TEXT,
+        supplement_en TEXT,
+        reason_si TEXT,
+        reason_en TEXT,
+        updated_at TEXT NOT NULL)""")
+    conn.commit()
+    conn.close()
 
 
-class BlockDeployPayload(BaseModel):
-    project_name: str
-    blocks: List[Dict[str, Any]]
-    generated_code: str
+def load_latest_reports():
+    init_vision_db()
+    conn = sqlite3.connect(DB_PATH)
+    rows = conn.execute("""SELECT zone_id, crop_name, growth_stage, estimated_age_days, is_healthy,
+        severity_percent, disease_or_deficiency, treatment_sinhala, recommended_plc_action,
+        plc_feedback, engine, image_url, created_at, report_json
+        FROM vision_logs WHERE id IN (SELECT MAX(id) FROM vision_logs GROUP BY zone_id)""").fetchall()
+    conn.close()
+    for r in rows:
+        if r[13]:
+            try:
+                latest_zone_reports[r[0]] = json.loads(r[13])
+                continue
+            except Exception:
+                pass
+        latest_zone_reports[r[0]] = {
+            "zone_id": r[0], "status": "analyzed", "engine": r[10], "image_url": r[11],
+            "timestamp": r[12], "plc_feedback": r[9],
+            "diagnosis": {
+                "plant_detected": True, "crop_name": r[1], "growth_stage": r[2],
+                "estimated_age_days": r[3], "is_healthy": bool(r[4]), "severity_percent": r[5],
+                "disease_name_en": r[6], "disease_name_si": r[6], "category": "Healthy" if r[4] else "Fungal",
+                "confidence_percent": 80, "urgency": "NONE" if r[4] else "WARNING",
+                "affected_area_location": "mid_canopy", "hotspot_x_pct": 50, "hotspot_y_pct": 50,
+                "symptoms_si": r[7], "symptoms_en": r[6],
+                "action_steps_si": [r[7]] if r[7] else [], "action_steps_en": [],
+                "recommended_plc_action": r[8],
+                "fertilizer_adjustment": {"adjustment_needed": False, "alberts_multiplier": 1.0, "dose_delta_per_day": 0, "ec_delta_ms": 0.0},
+            },
+        }
 
 
-def _get_genai_client():
-    if GENAI_AVAILABLE and GEMINI_API_KEY and GEMINI_API_KEY != "YOUR_GEMINI_API_KEY":
-        return genai.Client(api_key=GEMINI_API_KEY)
-    return None
+load_latest_reports()
 
 
-def edge_filter_image(image_bytes: bytes):
-    np_arr = np.frombuffer(image_bytes, np.uint8)
-    img = cv2.imdecode(np_arr, cv2.IMREAD_COLOR)
-    if img is None:
-        return None, None, "Invalid JPEG image"
-
-    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-    if float(np.mean(gray)) < 25.0:
-        return None, img, "Too dark (Nighttime) - Skipped"
-
-    resized = cv2.resize(img, (640, 480))
-    ok, buf = cv2.imencode(".jpg", resized, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
-    return (buf.tobytes() if ok else None), resized, "OK"
-
-
-def local_opencv_fallback(img, crop_hint: str) -> PlantDiagnosis:
-    """Gemini API Key නොමැති විට Local OpenCV මගින් මූලික පරීක්ෂාව සිදු කරයි."""
-    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
-    total_px = img.shape[0] * img.shape[1]
-    green_mask = cv2.inRange(hsv, (30, 30, 30), (90, 255, 255))
-    yellow_brown_mask = cv2.inRange(hsv, (10, 45, 45), (29, 255, 255))
-
-    green_ratio = float(np.sum(green_mask > 0)) / total_px
-    spot_ratio = float(np.sum(yellow_brown_mask > 0)) / total_px
-
-    if green_ratio < 0.04:
-        return PlantDiagnosis(
-            plant_detected=False,
-            crop_name=crop_hint,
-            growth_stage="Unknown",
-            estimated_age_days=0,
-            is_healthy=True,
-            disease_or_deficiency="No plant foliage detected",
-            severity_percent=0,
-            treatment_sinhala="රාමුව තුළ පැළ කොළ පැහැදිලිව නොපෙනේ. කැමරා කෝණය පරීක්ෂා කරන්න.",
-            recommended_plc_action="NONE",
-        )
-
-    if green_ratio < 0.14:
-        stage, age = "Seedling", 9
-    elif green_ratio < 0.35:
-        stage, age = "Vegetative", 22
-    else:
-        stage, age = "Harvest_Ready", 35
-
-    if spot_ratio > 0.04:
-        severity = min(95, int(spot_ratio * 250))
-        return PlantDiagnosis(
-            plant_detected=True,
-            crop_name=crop_hint,
-            growth_stage=stage,
-            estimated_age_days=age,
-            is_healthy=False,
-            disease_or_deficiency="Leaf Tip Burn / Chlorosis (Edge Scan)",
-            severity_percent=severity,
-            treatment_sinhala="පත්‍රවල කහ/දුඹුරු පැල්ලම් හඳුනාගත්තා. වාතාශ්‍රය වැඩි කර පෝෂක ද්‍රාවණය (EC/pH) පරීක්ෂා කරන්න.",
-            recommended_plc_action="FAN_ON_REDUCE_HUMIDITY",
-        )
-
-    return PlantDiagnosis(
-        plant_detected=True,
-        crop_name=crop_hint,
-        growth_stage=stage,
-        estimated_age_days=age,
-        is_healthy=True,
-        disease_or_deficiency="Healthy (නිරෝගී)",
-        severity_percent=0,
-        treatment_sinhala="වගාව නිරෝගී මට්ටමේ පවතී. සාමාන්‍ය ජල හා පොහොර චක්‍රය පවත්වාගෙන යන්න.",
-        recommended_plc_action="NONE",
-    )
-
-
-def trigger_plc_from_ai(action: str, age_days: int, is_healthy: bool) -> str:
-    mb = ModbusTcpClient(PLC_IP, port=502, timeout=2)
-    if not mb.connect():
-        return f"PLC Offline ({action} queued)"
-
+def log_task(title: str, channel: str, status: str = "Completed", greenhouse_id: int = 0):
     try:
-        # 2.4" TFT තිරයේ පෙන්වීමට Holding Registers යාවත්කාලීන කිරීම
+        conn = sqlite3.connect(DB_PATH)
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(task_history)").fetchall()}
+        ts = datetime.now().strftime("%Y-%m-%d %H:%M")
+        if "greenhouse_id" in cols:
+            conn.execute("INSERT INTO task_history (greenhouse_id, title, channel, status, created_at) VALUES (?,?,?,?,?)", (greenhouse_id, title, channel, status, ts))
+        else:
+            conn.execute("INSERT INTO task_history (title, channel, status, created_at) VALUES (?,?,?,?)", (title, channel, status, ts))
+        conn.commit()
+        conn.close()
+    except Exception:
+        pass
+
+
+def get_active_fert_override(greenhouse_id: int) -> Optional[Dict[str, Any]]:
+    init_vision_db()
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    row = conn.execute("SELECT * FROM fertilizer_adjustments WHERE greenhouse_id=? AND active=1", (greenhouse_id,)).fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+def save_fert_override(greenhouse_id: int, zone_id: str, diag: Dict[str, Any]):
+    adj = diag.get("fertilizer_adjustment") or {}
+    if not adj.get("adjustment_needed"):
+        return None
+    init_vision_db()
+    conn = sqlite3.connect(DB_PATH)
+    ts = datetime.now().strftime("%Y-%m-%d %H:%M")
+    conn.execute("""INSERT INTO fertilizer_adjustments (
+            greenhouse_id, active, source_zone, disease_en, disease_si,
+            alberts_multiplier, dose_delta, ec_delta, npk_override,
+            supplement_si, supplement_en, reason_si, reason_en, updated_at
+        ) VALUES (?,1,?,?,?,?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(greenhouse_id) DO UPDATE SET
+            active=1, source_zone=excluded.source_zone, disease_en=excluded.disease_en,
+            disease_si=excluded.disease_si, alberts_multiplier=excluded.alberts_multiplier,
+            dose_delta=excluded.dose_delta, ec_delta=excluded.ec_delta, npk_override=excluded.npk_override,
+            supplement_si=excluded.supplement_si, supplement_en=excluded.supplement_en,
+            reason_si=excluded.reason_si, reason_en=excluded.reason_en, updated_at=excluded.updated_at""",
+        (
+            greenhouse_id, zone_id, diag.get("disease_name_en", ""), diag.get("disease_name_si", ""),
+            float(adj.get("alberts_multiplier", 1.0)), int(adj.get("dose_delta_per_day", 0)),
+            float(adj.get("ec_delta_ms", 0.0)), adj.get("npk_override"),
+            adj.get("supplement_si", ""), adj.get("supplement_en", ""),
+            adj.get("reason_si", ""), adj.get("reason_en", ""), ts,
+        ),
+    )
+    conn.commit()
+    conn.close()
+    log_task(f"Disease Fertilizer Adjusted ({diag.get('disease_name_en')} -> x{adj.get('alberts_multiplier')})", "FERT_AI", "Applied", greenhouse_id)
+    return get_active_fert_override(greenhouse_id)
+
+
+def get_active_disease_alerts() -> List[Dict[str, Any]]:
+    """Returns formatted Sinhala+English alerts for every unhealthy greenhouse zone."""
+    alerts = []
+    meta_by_key = {m["zone_key"]: m for m in TOWER_META}
+    for zkey, rep in latest_zone_reports.items():
+        d = rep.get("diagnosis")
+        if not d or d.get("is_healthy", True):
+            continue
+        meta = meta_by_key.get(zkey, {"name": zkey, "sector_si": zkey, "sector_en": zkey})
+        steps_si = d.get("action_steps_si") or []
+        steps_en = d.get("action_steps_en") or []
+        alerts.append({
+            "zone_key": zkey,
+            "tower_name": meta["name"],
+            "sector_si": meta["sector_si"],
+            "sector_en": meta["sector_en"],
+            "severity": "critical" if d.get("urgency") == "CRITICAL" else "warning",
+            "urgency": d.get("urgency", "WARNING"),
+            "severity_percent": d.get("severity_percent", 0),
+            "category": d.get("category", "Fungal"),
+            "title_si": f"රෝග අනතුරු ඇඟවීම ({meta['name']} • {meta['sector_si']}): {d.get('disease_name_si')}",
+            "title_en": f"Disease Alert ({meta['name']} • {meta['sector_en']}): {d.get('disease_name_en')}",
+            "detail_si": steps_si[0] if steps_si else d.get("symptoms_si", ""),
+            "detail_en": steps_en[0] if steps_en else d.get("symptoms_en", ""),
+            "action_steps_si": steps_si,
+            "action_steps_en": steps_en,
+            "fertilizer_adjustment": d.get("fertilizer_adjustment"),
+            "timestamp": rep.get("timestamp"),
+        })
+    return sorted(alerts, key=lambda x: x["severity_percent"], reverse=True)
+
+
+def trigger_plc_from_ai(action: str, age_days: int, is_healthy: bool, plc_ip: Optional[str] = None) -> str:
+    ip = plc_ip or os.getenv("PLC_IP", PLC_IP)
+    mb = ModbusTcpClient(ip, port=PLC_PORT, timeout=2)
+    if not mb.connect():
+        return f"PLC සම්බන්ධ නැත ({ip})"
+    try:
         mb.write_register(address=1, value=max(0, age_days))
         mb.write_register(address=2, value=0 if is_healthy else 1)
-
-        if action == "FAN_ON_REDUCE_HUMIDITY":
-            mb.write_coil(address=0, value=True)
-            return "Relay Y0 (Cooling Fan) ON"
-        if action == "WATER_PUMP_ON":
-            mb.write_coil(address=1, value=True)
-            return "Relay Y1 (Water Pump) ON"
-        if action == "FERTILIZER_CHECK":
-            mb.write_coil(address=2, value=True)
-            return "Relay Y2 (Fertilizer) ON"
-        if action == "SHADE_CLOSE":
-            mb.write_register(address=0, value=90)
-            return "Shade Net Servo Closed (90°)"
-        return "PLC Synced (No Relay Change)"
-    except Exception as exc:
-        return f"Modbus Error: {exc}"
+        if action == "FAN_ON_REDUCE_HUMIDITY": mb.write_coil(address=0, value=True); return "Y0 Cooling Fan ON"
+        if action == "WATER_PUMP_ON": mb.write_coil(address=1, value=True); return "Y1 Water Pump ON"
+        if action == "FERTILIZER_CHECK": mb.write_coil(address=2, value=True); return "Y2 Fertigation Check ON"
+        if action == "SHADE_CLOSE": mb.write_register(address=0, value=90); return "Shade Net 90° Closed"
+        return "PLC Synced"
     finally:
         mb.close()
 
@@ -177,142 +223,188 @@ def trigger_plc_from_ai(action: str, age_days: int, is_healthy: bool) -> str:
 def run_vision_pipeline(
     image_bytes: bytes,
     zone_id: str,
-    crop_hint: str = "Hydroponic Grow Tower Lettuce",
-    temp: float | None = None,
-    soil: int | None = None,
+    crop_hint: str = "Greenhouse Crop",
+    plc_ip: Optional[str] = None,
+    greenhouse_id: Optional[int] = None,
+    auto_adjust_fert: bool = True,
 ):
-    img_path = os.path.join(CAPTURE_DIR, f"{zone_id}.jpg")
-    with open(img_path, "wb") as f:
+    with open(os.path.join(CAPTURE_DIR, f"{zone_id}.jpg"), "wb") as f:
         f.write(image_bytes)
 
-    clean_jpeg, cv_img, status = edge_filter_image(image_bytes)
-    if not clean_jpeg or cv_img is None:
-        report = {
-            "zone_id": zone_id,
-            "status": "skipped",
-            "reason": status,
+    analysis = analyze_plant_disease(image_bytes, zone_id=zone_id, crop_hint=crop_hint)
+    if not analysis.get("ok"):
+        rep = {
+            "zone_id": zone_id, "status": "skipped", "reason": analysis.get("error", "Skipped"),
             "image_url": f"/static/captures/{zone_id}.jpg?t={int(time.time())}",
-            "timestamp": time.strftime("%H:%M:%S"),
-            "engine": "Edge Filter",
+            "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"), "engine": "Edge Filter",
         }
-        latest_zone_reports[zone_id] = report
-        return report
+        latest_zone_reports[zone_id] = rep
+        return rep
 
-    client = _get_genai_client()
-    engine_used = "Local OpenCV Edge (Add GEMINI_API_KEY for full AI)"
+    diag = analysis["result"]
+    engine = analysis["engine"]
+    fb = trigger_plc_from_ai(diag["recommended_plc_action"], diag["estimated_age_days"], diag["is_healthy"], plc_ip)
 
-    if client:
-        try:
-            prompt = f"""
-            You are a Sri Lankan commercial greenhouse agronomist.
-            Analyze this ESP32-CAM image from {zone_id}.
-            Registered Crop: {crop_hint}
-            Live Temperature: {temp if temp is not None else 'N/A'} C
-            Live Reservoir/Soil Level: {soil if soil is not None else 'N/A'} %
+    # Auto-apply fertilizer adjustment if disease detected and greenhouse_id provided
+    applied_override = None
+    if auto_adjust_fert and greenhouse_id and not diag["is_healthy"]:
+        applied_override = save_fert_override(greenhouse_id, zone_id, diag)
 
-            1. Detect plants/leaves, identify growth stage (Seedling, Vegetative, Harvest_Ready, Flowering_Fruiting) and estimate age in days.
-            2. Inspect for Tip Burn, Bolting, Downy Mildew, Fungal Leaf Spot, Chlorosis, or Wilting.
-            3. Provide a clear, short remedy in Sinhala (`treatment_sinhala`).
-            4. Choose the safest `recommended_plc_action`.
-            """
-            response = client.models.generate_content(
-                model=GEMINI_MODEL,
-                contents=[
-                    types.Part.from_bytes(data=clean_jpeg, mime_type="image/jpeg"),
-                    prompt,
-                ],
-                config=types.GenerateContentConfig(
-                    response_mime_type="application/json",
-                    response_schema=PlantDiagnosis,
-                ),
-            )
-            diagnosis = PlantDiagnosis.model_validate_json(response.text)
-            engine_used = f"Hybrid Edge + {GEMINI_MODEL}"
-        except Exception as exc:
-            diagnosis = local_opencv_fallback(cv_img, crop_hint)
-            engine_used = f"Edge Fallback ({exc})"
-    else:
-        diagnosis = local_opencv_fallback(cv_img, crop_hint)
-
-    plc_feedback = trigger_plc_from_ai(
-        diagnosis.recommended_plc_action,
-        diagnosis.estimated_age_days,
-        diagnosis.is_healthy,
-    )
-
-    report = {
-        "zone_id": zone_id,
-        "status": "analyzed",
-        "engine": engine_used,
+    rep = {
+        "zone_id": zone_id, "status": "analyzed", "engine": engine,
         "image_url": f"/static/captures/{zone_id}.jpg?t={int(time.time())}",
-        "timestamp": time.strftime("%H:%M:%S"),
-        "plc_feedback": plc_feedback,
-        "diagnosis": diagnosis.model_dump(),
+        "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "plc_feedback": fb, "diagnosis": diag, "fertilizer_applied": bool(applied_override),
     }
-    latest_zone_reports[zone_id] = report
-    return report
+    latest_zone_reports[zone_id] = rep
+
+    try:
+        conn = sqlite3.connect(DB_PATH)
+        conn.execute("""INSERT INTO vision_logs (
+            zone_id, crop_name, growth_stage, estimated_age_days, is_healthy, severity_percent,
+            disease_or_deficiency, treatment_sinhala, recommended_plc_action, plc_feedback,
+            engine, image_url, created_at, report_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", (
+            zone_id, diag["crop_name"], diag["growth_stage"], diag["estimated_age_days"], int(diag["is_healthy"]),
+            diag["severity_percent"], diag["disease_name_en"],
+            " | ".join(diag.get("action_steps_si", [])), diag["recommended_plc_action"], fb,
+            engine, rep["image_url"], rep["timestamp"], json.dumps(rep, ensure_ascii=False),
+        ))
+        conn.commit(); conn.close()
+        log_task(f"Disease AI ({zone_id}): {diag['disease_name_en']}", zone_id, "Healthy" if diag["is_healthy"] else diag["urgency"], greenhouse_id or 0)
+    except Exception:
+        pass
+    return rep
 
 
-# --- VISION ENDPOINTS ---
+def _resolve_zone(zone: str) -> Optional[str]:
+    if zone in CAMERA_NODES: return zone
+    for m in TOWER_META:
+        if zone.upper() in (m["id"], m["camUrl"]): return m["zone_key"]
+    return None
+
+
+class ApplyFertReq(BaseModel):
+    greenhouse_id: int
+    zone_key: str
+
+
 @router.post("/vision/upload")
-async def upload_from_esp32_cam(request: Request, zone_id: str = "CAM1_T1_T3_Outer"):
+async def upload_cam(request: Request, zone_id: str = "CAM1_T1_T3_Outer", greenhouse_id: Optional[int] = None):
     body = await request.body()
-    if not body:
-        raise HTTPException(status_code=400, detail="Empty JPEG body")
-    return run_vision_pipeline(body, zone_id=zone_id)
+    if not body: raise HTTPException(400, "Empty JPEG")
+    return run_vision_pipeline(body, zone_id=zone_id, greenhouse_id=greenhouse_id)
 
 
 @router.post("/vision/upload-file/{zone_id}")
-async def upload_test_photo(
+async def upload_photo(
     zone_id: str,
-    crop: str = "Hydroponic Grow Tower Lettuce",
+    crop: str = "Greenhouse Crop",
+    greenhouse_id: Optional[int] = None,
+    auto_adjust_fert: bool = True,
     file: UploadFile = File(...),
 ):
     content = await file.read()
-    if not content:
-        raise HTTPException(status_code=400, detail="Empty file")
-    return run_vision_pipeline(content, zone_id=zone_id, crop_hint=crop)
+    if not content: raise HTTPException(400, "Empty file")
+    return run_vision_pipeline(
+        content,
+        zone_id=_resolve_zone(zone_id) or zone_id,
+        crop_hint=crop,
+        greenhouse_id=greenhouse_id,
+        auto_adjust_fert=auto_adjust_fert,
+    )
 
 
-@router.post("/vision/scan-now/{zone_id}")
-def scan_zone_now(zone_id: str, crop: str = "Hydroponic Grow Tower Lettuce"):
-    cam_url = CAMERA_NODES.get(zone_id)
-    if not cam_url:
-        raise HTTPException(status_code=404, detail=f"Unknown camera zone: {zone_id}")
-    try:
-        r = requests.get(cam_url, timeout=6)
-        r.raise_for_status()
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"ESP32-CAM ({zone_id}) unreachable: {exc}")
-    return run_vision_pipeline(r.content, zone_id=zone_id, crop_hint=crop)
+@router.post("/vision/scan")
+def scan_zones(
+    zone: str = Query(default="ALL"),
+    crop: str = Query(default="Greenhouse Crop"),
+    greenhouse_id: Optional[int] = Query(default=None),
+    auto_adjust_fert: bool = Query(default=True),
+):
+    targets = list(CAMERA_NODES.keys()) if zone.upper() == "ALL" else ([_resolve_zone(zone)] if _resolve_zone(zone) else [])
+    if not targets: raise HTTPException(404, f"Unknown zone: {zone}")
+    results, ok_count = {}, 0
+    for z in targets:
+        try:
+            r = requests.get(CAMERA_NODES[z], timeout=4); r.raise_for_status()
+            results[z] = run_vision_pipeline(r.content, zone_id=z, crop_hint=crop, greenhouse_id=greenhouse_id, auto_adjust_fert=auto_adjust_fert)
+            ok_count += 1
+        except Exception as exc:
+            results[z] = {"zone_id": z, "status": "offline", "reason": f"කැමරාව සම්බන්ධ නැත: {exc}"}
+    return {"ok": ok_count > 0, "reachable_count": ok_count, "total_zones": len(targets), "results": results}
 
 
 @router.get("/vision/zones")
-def get_all_zones():
+def get_all_zones(greenhouse_id: Optional[int] = Query(default=None)):
+    out = []
+    infected_count = 0
+    for m in TOWER_META:
+        rep = latest_zone_reports.get(m["zone_key"])
+        d = rep.get("diagnosis") if rep else None
+        if d:
+            healthy = bool(d.get("is_healthy", True))
+            if not healthy: infected_count += 1
+            sev = int(d.get("severity_percent", 0))
+            h = 96 if healthy else max(20, 100 - sev)
+            st = "Optimal" if healthy else ("Critical" if d.get("urgency") == "CRITICAL" else "Attention")
+            out.append({
+                **m, "camIp": CAMERA_NODES[m["zone_key"]], "connected": True,
+                "is_healthy": healthy, "health": h, "status": st,
+                "crop": d.get("crop_name"), "growthStage": d.get("growth_stage"),
+                "ageDays": d.get("estimated_age_days"),
+                "disease_name_en": d.get("disease_name_en"),
+                "disease_name_si": d.get("disease_name_si"),
+                "diagnosis": d.get("disease_name_si") or d.get("disease_name_en"),
+                "category": d.get("category"), "confidence": d.get("confidence_percent"),
+                "severity_percent": sev, "urgency": d.get("urgency"),
+                "affected_area": d.get("affected_area_location"),
+                "hotspot_x": d.get("hotspot_x_pct", 50), "hotspot_y": d.get("hotspot_y_pct", 50),
+                "symptoms_si": d.get("symptoms_si"), "symptoms_en": d.get("symptoms_en"),
+                "action_steps_si": d.get("action_steps_si", []),
+                "action_steps_en": d.get("action_steps_en", []),
+                "treatment_sinhala": (d.get("action_steps_si") or [""])[0],
+                "plc_action": d.get("recommended_plc_action"),
+                "plc_feedback": rep.get("plc_feedback"),
+                "fertilizer_adjustment": d.get("fertilizer_adjustment"),
+                "engine": rep.get("engine"), "image_url": rep.get("image_url"), "timestamp": rep.get("timestamp"),
+            })
+        else:
+            out.append({
+                **m, "camIp": CAMERA_NODES[m["zone_key"]], "connected": False,
+                "is_healthy": None, "health": None, "status": "Not Connected",
+                "disease_name_en": "Camera Not Connected", "disease_name_si": "කැමරාව සම්බන්ධ කර නැත",
+                "diagnosis": "කැමරාව සම්බන්ධ කර නැත",
+                "treatment_sinhala": "පරීක්ෂා කිරීමට ඡායාරූපයක් Upload කරන්න.",
+                "action_steps_si": [], "action_steps_en": [], "fertilizer_adjustment": None,
+                "image_url": None, "timestamp": None,
+            })
+
     return {
         "registered_cameras": list(CAMERA_NODES.keys()),
-        "zones": latest_zone_reports,
+        "zones": out,
+        "infected_count": infected_count,
+        "disease_alerts": get_active_disease_alerts(),
+        "active_fert_override": get_active_fert_override(greenhouse_id) if greenhouse_id else None,
     }
 
 
-# --- BLOCK STUDIO DEPLOY & LOAD ENDPOINTS ---
-@router.post("/blocks/deploy")
-def deploy_block_program(payload: BlockDeployPayload):
-    with open(BLOCKS_STORE_FILE, "w", encoding="utf-8") as f:
-        json.dump(payload.model_dump(), f, indent=2, ensure_ascii=False)
-    with open(BLOCKS_CODE_FILE, "w", encoding="utf-8") as f:
-        f.write(payload.generated_code)
-    return {
-        "status": "deployed",
-        "project_name": payload.project_name,
-        "block_count": len(payload.blocks),
-        "saved_to": BLOCKS_CODE_FILE,
-    }
+@router.post("/disease/apply-fertilizer")
+def apply_disease_fertilizer(req: ApplyFertReq):
+    zkey = _resolve_zone(req.zone_key) or req.zone_key
+    rep = latest_zone_reports.get(zkey)
+    if not rep or not rep.get("diagnosis"):
+        raise HTTPException(404, "No diagnosis found for this zone")
+    ov = save_fert_override(req.greenhouse_id, zkey, rep["diagnosis"])
+    if not ov:
+        return {"ok": False, "message_si": "මෙම කලාපය නිරෝගී බැවින් පොහොර වෙනසක් අවශ්‍ය නැත.", "message_en": "Zone is healthy; no fertilizer change needed."}
+    return {"ok": True, "override": ov, "message_si": "ලෙඩ රෝගයට ගැළපෙන පරිදි පොහොර සැලැස්ම යාවත්කාලීන කළා!", "message_en": "Fertilizer plan adjusted for detected disease!"}
 
 
-@router.get("/blocks/load")
-def load_block_program():
-    if not os.path.exists(BLOCKS_STORE_FILE):
-        return {"exists": False}
-    with open(BLOCKS_STORE_FILE, "r", encoding="utf-8") as f:
-        return {"exists": True, "data": json.load(f)}
+@router.delete("/disease/reset-fertilizer/{greenhouse_id}")
+def reset_disease_fertilizer(greenhouse_id: int):
+    init_vision_db()
+    conn = sqlite3.connect(DB_PATH)
+    conn.execute("UPDATE fertilizer_adjustments SET active=0 WHERE greenhouse_id=?", (greenhouse_id,))
+    conn.commit(); conn.close()
+    log_task("Fertilizer plan reset to standard crop schedule", "FERT_AI", "Completed", greenhouse_id)
+    return {"ok": True}
