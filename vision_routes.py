@@ -2,12 +2,14 @@ import json
 import os
 import sqlite3
 import time
+import uuid
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 import requests
 from dotenv import load_dotenv
-from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile, Depends, Header
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from pymodbus.client import ModbusTcpClient
 
@@ -39,7 +41,7 @@ TOWER_META = [
     {"id": "T6", "zone_key": "CAM6_Center_Bot",  "name": "Tower #6", "camUrl": "CAM6", "sector_si": "දකුණු-නැගෙනහිර (SE)", "sector_en": "South-East (SE)", "row": 2, "col": 1},
 ]
 
-CAPTURE_DIR = os.path.join("static", "captures")
+CAPTURE_DIR = os.path.join("private_captures")
 os.makedirs(CAPTURE_DIR, exist_ok=True)
 latest_zone_reports: Dict[str, Any] = {}
 
@@ -54,6 +56,8 @@ def init_vision_db():
         recommended_plc_action TEXT, plc_feedback TEXT, engine TEXT, image_url TEXT,
         created_at TEXT NOT NULL, report_json TEXT)""")
     existing_cols = {r[1] for r in cur.execute("PRAGMA table_info(vision_logs)").fetchall()}
+    if "greenhouse_id" not in existing_cols:
+        cur.execute("ALTER TABLE vision_logs ADD COLUMN greenhouse_id INTEGER DEFAULT 0")
     if "report_json" not in existing_cols:
         cur.execute("ALTER TABLE vision_logs ADD COLUMN report_json TEXT")
 
@@ -80,40 +84,78 @@ def init_vision_db():
     conn.close()
 
 
-def load_latest_reports():
+def latest_for(greenhouse_id):
+    if not greenhouse_id: return {}
     init_vision_db()
-    conn = sqlite3.connect(DB_PATH)
-    rows = conn.execute("""SELECT zone_id, crop_name, growth_stage, estimated_age_days, is_healthy,
-        severity_percent, disease_or_deficiency, treatment_sinhala, recommended_plc_action,
-        plc_feedback, engine, image_url, created_at, report_json
-        FROM vision_logs WHERE id IN (SELECT MAX(id) FROM vision_logs GROUP BY zone_id)""").fetchall()
-    conn.close()
-    for r in rows:
-        if r[13]:
-            try:
-                latest_zone_reports[r[0]] = json.loads(r[13])
-                continue
-            except Exception:
-                pass
-        latest_zone_reports[r[0]] = {
-            "zone_id": r[0], "status": "analyzed", "engine": r[10], "image_url": r[11],
-            "timestamp": r[12], "plc_feedback": r[9],
-            "diagnosis": {
-                "plant_detected": True, "crop_name": r[1], "growth_stage": r[2],
-                "estimated_age_days": r[3], "is_healthy": bool(r[4]), "severity_percent": r[5],
-                "disease_name_en": r[6], "disease_name_si": r[6], "category": "Healthy" if r[4] else "Fungal",
-                "confidence_percent": 80, "urgency": "NONE" if r[4] else "WARNING",
-                "affected_area_location": "mid_canopy", "hotspot_x_pct": 50, "hotspot_y_pct": 50,
-                "symptoms_si": r[7], "symptoms_en": r[6],
-                "action_steps_si": [r[7]] if r[7] else [], "action_steps_en": [],
-                "recommended_plc_action": r[8],
-                "fertilizer_adjustment": {"adjustment_needed": False, "alberts_multiplier": 1.0, "dose_delta_per_day": 0, "ec_delta_ms": 0.0},
-            },
-        }
+    with sqlite3.connect(DB_PATH) as conn:
+        rows=conn.execute("SELECT zone_id,report_json FROM vision_logs WHERE greenhouse_id=? AND id IN (SELECT max(id) FROM vision_logs WHERE greenhouse_id=? GROUP BY zone_id)",(greenhouse_id,greenhouse_id)).fetchall()
+    out={}
+    for zone,raw in rows:
+        try: out[zone]=json.loads(raw)
+        except (TypeError,ValueError): pass
+    return out
 
+def owned_vision(gh_id, authorization):
+    from main import current_user, _owned_gh
+    if not gh_id: raise HTTPException(400,"Greenhouse required")
+    return _owned_gh(gh_id,current_user(authorization)["username"])
 
-load_latest_reports()
+def physical_vision(gh_id):
+    return str(gh_id)==os.getenv("VISION_GREENHOUSE_ID", "")
 
+# Each greenhouse owns its layout. Camera URLs stay in the server allowlist.
+class ZoneConfig(BaseModel):
+    zone_key: Optional[str] = None
+    name: str
+    kind: str = "Bed"
+    row: int = 0
+    col: int = 0
+    camera_slot: Optional[int] = None
+
+class LayoutConfig(BaseModel):
+    zones: List[ZoneConfig]
+
+def zone_layout(gid):
+    if not gid: return []
+    with sqlite3.connect(DB_PATH) as c:
+        c.execute("CREATE TABLE IF NOT EXISTS greenhouse_layout(greenhouse_id INTEGER PRIMARY KEY, zones_json TEXT NOT NULL)")
+        row=c.execute("SELECT zones_json FROM greenhouse_layout WHERE greenhouse_id=?",(gid,)).fetchone()
+    if row: return json.loads(row[0])
+    # Keep legacy reports visible only where a greenhouse already has legacy scans.
+    old=latest_for(gid)
+    return [{**m,"kind":"Tower","camera_slot":i+1} for i,m in enumerate(TOWER_META) if m["zone_key"] in old]
+
+def camera_targets(gid):
+    if not physical_vision(gid): return {}
+    urls=list(CAMERA_NODES.values())
+    return {z["zone_key"]:urls[z["camera_slot"]-1] for z in zone_layout(gid) if z.get("camera_slot")}
+
+@router.get('/greenhouses/{gid}/layout')
+def get_layout(gid:int, authorization:Optional[str]=Header(default=None)):
+    owned_vision(gid,authorization)
+    return {"zones":zone_layout(gid),"camera_slots":len(CAMERA_NODES),"physical_assigned":physical_vision(gid)}
+
+@router.put('/greenhouses/{gid}/layout')
+def save_layout(gid:int, req:LayoutConfig, authorization:Optional[str]=Header(default=None)):
+    owned_vision(gid,authorization)
+    if len(req.zones)>64: raise HTTPException(400,'Maximum 64 zones')
+    old={z['zone_key'] for z in zone_layout(gid)}
+    positions=set(); keys=set(); slots=set(); out=[]
+    for z in req.zones:
+        name=z.name.strip(); kind=z.kind.strip()
+        if not name or len(name)>80 or kind not in {'Bed','Pot','Row','Tower','Other'} or not 0<=z.row<8 or not 0<=z.col<8:
+            raise HTTPException(400,'Invalid zone name, type or position')
+        key=z.zone_key or ('zone_'+uuid.uuid4().hex)
+        if z.zone_key and key not in old: raise HTTPException(400,'Unknown zone ID')
+        if key in keys or (z.row,z.col) in positions: raise HTTPException(400,'Duplicate zone or map position')
+        if z.camera_slot is not None:
+            if not 1<=z.camera_slot<=len(CAMERA_NODES) or z.camera_slot in slots: raise HTTPException(400,'Invalid or duplicate camera slot')
+            slots.add(z.camera_slot)
+        keys.add(key); positions.add((z.row,z.col))
+        out.append(dict(zone_key=key,id=key,name=name,kind=kind,row=z.row,col=z.col,camera_slot=z.camera_slot,camUrl=f'CAM{z.camera_slot}' if z.camera_slot else 'Photo only',sector_si=f'{z.row+1}, {z.col+1}',sector_en=f'{z.row+1}, {z.col+1}'))
+    with sqlite3.connect(DB_PATH) as c:
+        c.execute('INSERT INTO greenhouse_layout(greenhouse_id,zones_json) VALUES (?,?) ON CONFLICT(greenhouse_id) DO UPDATE SET zones_json=excluded.zones_json',(gid,json.dumps(out,ensure_ascii=False)))
+    return {'zones':out}
 
 def log_task(title: str, channel: str, status: str = "Completed", greenhouse_id: int = 0):
     try:
@@ -141,8 +183,9 @@ def get_active_fert_override(greenhouse_id: int) -> Optional[Dict[str, Any]]:
 
 def save_fert_override(greenhouse_id: int, zone_id: str, diag: Dict[str, Any]):
     adj = diag.get("fertilizer_adjustment") or {}
-    if not adj.get("adjustment_needed"):
+    if not adj.get("adjustment_needed") or diag.get("is_healthy",True):
         return None
+    if not (0 <= float(adj.get("alberts_multiplier",1)) <= 1.25 and -2 <= int(adj.get("dose_delta_per_day",0)) <= 2 and -1 <= float(adj.get("ec_delta_ms",0)) <= 0.5): raise HTTPException(400,"Unverified fertilizer adjustment outside allowed advisory range")
     init_vision_db()
     conn = sqlite3.connect(DB_PATH)
     ts = datetime.now().strftime("%Y-%m-%d %H:%M")
@@ -171,11 +214,12 @@ def save_fert_override(greenhouse_id: int, zone_id: str, diag: Dict[str, Any]):
     return get_active_fert_override(greenhouse_id)
 
 
-def get_active_disease_alerts() -> List[Dict[str, Any]]:
+def get_active_disease_alerts(greenhouse_id=None) -> List[Dict[str, Any]]:
     """Returns formatted Sinhala+English alerts for every unhealthy greenhouse zone."""
     alerts = []
-    meta_by_key = {m["zone_key"]: m for m in TOWER_META}
-    for zkey, rep in latest_zone_reports.items():
+    meta_by_key = {m["zone_key"]: m for m in zone_layout(greenhouse_id)}
+    for zkey, rep in latest_for(greenhouse_id).items():
+        if zkey not in meta_by_key: continue
         d = rep.get("diagnosis")
         if not d or d.get("is_healthy", True):
             continue
@@ -203,83 +247,44 @@ def get_active_disease_alerts() -> List[Dict[str, Any]]:
     return sorted(alerts, key=lambda x: x["severity_percent"], reverse=True)
 
 
-def trigger_plc_from_ai(action: str, age_days: int, is_healthy: bool, plc_ip: Optional[str] = None) -> str:
-    ip = plc_ip or os.getenv("PLC_IP", PLC_IP)
-    mb = ModbusTcpClient(ip, port=PLC_PORT, timeout=2)
-    if not mb.connect():
-        return f"PLC සම්බන්ධ නැත ({ip})"
-    try:
-        mb.write_register(address=1, value=max(0, age_days))
-        mb.write_register(address=2, value=0 if is_healthy else 1)
-        if action == "FAN_ON_REDUCE_HUMIDITY": mb.write_coil(address=0, value=True); return "Y0 Cooling Fan ON"
-        if action == "WATER_PUMP_ON": mb.write_coil(address=1, value=True); return "Y1 Water Pump ON"
-        if action == "FERTILIZER_CHECK": mb.write_coil(address=2, value=True); return "Y2 Fertigation Check ON"
-        if action == "SHADE_CLOSE": mb.write_register(address=0, value=90); return "Shade Net 90° Closed"
-        return "PLC Synced"
-    finally:
-        mb.close()
-
-
-def run_vision_pipeline(
-    image_bytes: bytes,
-    zone_id: str,
-    crop_hint: str = "Greenhouse Crop",
-    plc_ip: Optional[str] = None,
-    greenhouse_id: Optional[int] = None,
-    auto_adjust_fert: bool = True,
-):
-    with open(os.path.join(CAPTURE_DIR, f"{zone_id}.jpg"), "wb") as f:
-        f.write(image_bytes)
-
-    analysis = analyze_plant_disease(image_bytes, zone_id=zone_id, crop_hint=crop_hint)
-    if not analysis.get("ok"):
-        rep = {
-            "zone_id": zone_id, "status": "skipped", "reason": analysis.get("error", "Skipped"),
-            "image_url": f"/static/captures/{zone_id}.jpg?t={int(time.time())}",
-            "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"), "engine": "Edge Filter",
-        }
-        latest_zone_reports[zone_id] = rep
-        return rep
-
-    diag = analysis["result"]
-    engine = analysis["engine"]
-    fb = trigger_plc_from_ai(diag["recommended_plc_action"], diag["estimated_age_days"], diag["is_healthy"], plc_ip)
-
-    # Auto-apply fertilizer adjustment if disease detected and greenhouse_id provided
-    applied_override = None
-    if auto_adjust_fert and greenhouse_id and not diag["is_healthy"]:
-        applied_override = save_fert_override(greenhouse_id, zone_id, diag)
-
-    rep = {
-        "zone_id": zone_id, "status": "analyzed", "engine": engine,
-        "image_url": f"/static/captures/{zone_id}.jpg?t={int(time.time())}",
-        "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
-        "plc_feedback": fb, "diagnosis": diag, "fertilizer_applied": bool(applied_override),
-    }
-    latest_zone_reports[zone_id] = rep
-
-    try:
-        conn = sqlite3.connect(DB_PATH)
-        conn.execute("""INSERT INTO vision_logs (
-            zone_id, crop_name, growth_stage, estimated_age_days, is_healthy, severity_percent,
-            disease_or_deficiency, treatment_sinhala, recommended_plc_action, plc_feedback,
-            engine, image_url, created_at, report_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", (
-            zone_id, diag["crop_name"], diag["growth_stage"], diag["estimated_age_days"], int(diag["is_healthy"]),
-            diag["severity_percent"], diag["disease_name_en"],
-            " | ".join(diag.get("action_steps_si", [])), diag["recommended_plc_action"], fb,
-            engine, rep["image_url"], rep["timestamp"], json.dumps(rep, ensure_ascii=False),
-        ))
-        conn.commit(); conn.close()
-        log_task(f"Disease AI ({zone_id}): {diag['disease_name_en']}", zone_id, "Healthy" if diag["is_healthy"] else diag["urgency"], greenhouse_id or 0)
-    except Exception:
-        pass
+def run_vision_pipeline(image_bytes: bytes, zone_id: str, crop_hint: str="Greenhouse Crop", plc_ip=None, greenhouse_id=None, auto_adjust_fert=False):
+    if not greenhouse_id or zone_id not in {z["zone_key"] for z in zone_layout(greenhouse_id)}: raise HTTPException(400,"Invalid greenhouse or zone")
+    if len(image_bytes)>8*1024*1024: raise HTTPException(413,"Image exceeds 8 MB")
+    # Validate and re-encode input before private storage. No direct AI actuation.
+    import cv2, numpy as np
+    img=cv2.imdecode(np.frombuffer(image_bytes,np.uint8),cv2.IMREAD_COLOR)
+    if img is None: raise HTTPException(400,"Invalid image")
+    img=cv2.resize(img,(640,480)); ok,buf=cv2.imencode('.jpg',img)
+    if not ok: raise HTTPException(400,"Image encoding failed")
+    clean=buf.tobytes(); file_id=uuid.uuid4().hex
+    os.makedirs(os.path.join(CAPTURE_DIR,str(greenhouse_id)),exist_ok=True)
+    with open(os.path.join(CAPTURE_DIR,str(greenhouse_id),file_id+'.jpg'),'wb') as f: f.write(clean)
+    analysis=analyze_plant_disease(clean,zone_id=zone_id,crop_hint=crop_hint)
+    diag=analysis.get('result') if analysis.get('ok') else None
+    engine=analysis.get('engine','Unavailable')
+    # Heuristic fallback is not a reliable diagnosis. Keep it advisory and label as unverified.
+    if diag and ('opencv' in engine.lower() or 'heuristic' in engine.lower()):
+        diag=None; analysis['error']='Image screening only; reliable disease diagnosis unavailable.'
+    now=time.strftime('%Y-%m-%d %H:%M:%S')
+    rep={'zone_id':zone_id,'status':'analyzed' if diag else 'skipped','reason':analysis.get('error',''),'image_url':f'/api/v1/vision/images/{greenhouse_id}/{file_id}','timestamp':now,'engine':engine,'plc_feedback':'Advisory only; no hardware command sent','diagnosis':diag,'fertilizer_applied':False}
+    d=diag or {}
+    with sqlite3.connect(DB_PATH) as c:
+        c.execute("INSERT INTO vision_logs(greenhouse_id,zone_id,crop_name,growth_stage,estimated_age_days,is_healthy,severity_percent,disease_or_deficiency,treatment_sinhala,recommended_plc_action,plc_feedback,engine,image_url,created_at,report_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",(greenhouse_id,zone_id,d.get('crop_name',crop_hint),d.get('growth_stage'),d.get('estimated_age_days',0),int(d['is_healthy']) if diag else None,d.get('severity_percent'),d.get('disease_name_en'), ' | '.join(d.get('action_steps_si',[])),d.get('recommended_plc_action'),rep['plc_feedback'],engine,rep['image_url'],now,json.dumps(rep,ensure_ascii=False)))
+    log_task(f"Vision {zone_id}: {d.get('disease_name_en','Unverified / skipped')}",zone_id,'Analyzed' if diag else 'Skipped',greenhouse_id)
     return rep
 
+@router.get('/vision/images/{greenhouse_id}/{file_id}')
+def get_image(greenhouse_id:int,file_id:str,authorization:Optional[str]=Header(default=None)):
+    owned_vision(greenhouse_id,authorization)
+    if len(file_id)!=32 or any(x not in '0123456789abcdef' for x in file_id): raise HTTPException(404,'Image not found')
+    path=os.path.join(CAPTURE_DIR,str(greenhouse_id),file_id+'.jpg')
+    if not os.path.isfile(path): raise HTTPException(404,'Image not found')
+    return FileResponse(path,media_type='image/jpeg',headers={'Cache-Control':'private, no-store'})
 
-def _resolve_zone(zone: str) -> Optional[str]:
-    if zone in CAMERA_NODES: return zone
-    for m in TOWER_META:
-        if zone.upper() in (m["id"], m["camUrl"]): return m["zone_key"]
+def _resolve_zone(zone: str, gid: int) -> Optional[str]:
+    for m in zone_layout(gid):
+        if zone == m["zone_key"]: return zone
+        if zone.upper() in (m["id"].upper(), m["camUrl"].upper()): return m["zone_key"]
     return None
 
 
@@ -289,10 +294,11 @@ class ApplyFertReq(BaseModel):
 
 
 @router.post("/vision/upload")
-async def upload_cam(request: Request, zone_id: str = "CAM1_T1_T3_Outer", greenhouse_id: Optional[int] = None):
+async def upload_cam(request: Request, zone_id: str = "CAM1_T1_T3_Outer", greenhouse_id: Optional[int] = None, authorization:Optional[str]=Header(default=None)):
+    gh=owned_vision(greenhouse_id,authorization)
     body = await request.body()
     if not body: raise HTTPException(400, "Empty JPEG")
-    return run_vision_pipeline(body, zone_id=zone_id, greenhouse_id=greenhouse_id)
+    return run_vision_pipeline(body, zone_id=zone_id, greenhouse_id=greenhouse_id,crop_hint=gh["crop"])
 
 
 @router.post("/vision/upload-file/{zone_id}")
@@ -300,15 +306,17 @@ async def upload_photo(
     zone_id: str,
     crop: str = "Greenhouse Crop",
     greenhouse_id: Optional[int] = None,
-    auto_adjust_fert: bool = True,
+    auto_adjust_fert: bool = False,
     file: UploadFile = File(...),
+    authorization:Optional[str]=Header(default=None),
 ):
-    content = await file.read()
+    gh=owned_vision(greenhouse_id,authorization)
+    content = await file.read(8*1024*1024+1)
     if not content: raise HTTPException(400, "Empty file")
     return run_vision_pipeline(
         content,
-        zone_id=_resolve_zone(zone_id) or zone_id,
-        crop_hint=crop,
+        zone_id=_resolve_zone(zone_id, greenhouse_id) or zone_id,
+        crop_hint=gh["crop"],
         greenhouse_id=greenhouse_id,
         auto_adjust_fert=auto_adjust_fert,
     )
@@ -319,15 +327,19 @@ def scan_zones(
     zone: str = Query(default="ALL"),
     crop: str = Query(default="Greenhouse Crop"),
     greenhouse_id: Optional[int] = Query(default=None),
-    auto_adjust_fert: bool = Query(default=True),
+    auto_adjust_fert: bool = Query(default=False),
+    authorization:Optional[str]=Header(default=None),
 ):
-    targets = list(CAMERA_NODES.keys()) if zone.upper() == "ALL" else ([_resolve_zone(zone)] if _resolve_zone(zone) else [])
+    gh=owned_vision(greenhouse_id,authorization)
+    if not physical_vision(greenhouse_id): raise HTTPException(409,"Physical cameras not assigned to this greenhouse")
+    assigned = camera_targets(greenhouse_id)
+    targets = list(assigned) if zone.upper() == "ALL" else [z for z in assigned if z == _resolve_zone(zone, greenhouse_id)]
     if not targets: raise HTTPException(404, f"Unknown zone: {zone}")
     results, ok_count = {}, 0
     for z in targets:
         try:
-            r = requests.get(CAMERA_NODES[z], timeout=4); r.raise_for_status()
-            results[z] = run_vision_pipeline(r.content, zone_id=z, crop_hint=crop, greenhouse_id=greenhouse_id, auto_adjust_fert=auto_adjust_fert)
+            r = requests.get(assigned[z], timeout=4); r.raise_for_status()
+            results[z] = run_vision_pipeline(r.content, zone_id=z, crop_hint=gh["crop"], greenhouse_id=greenhouse_id, auto_adjust_fert=auto_adjust_fert)
             ok_count += 1
         except Exception as exc:
             results[z] = {"zone_id": z, "status": "offline", "reason": f"කැමරාව සම්බන්ධ නැත: {exc}"}
@@ -335,11 +347,14 @@ def scan_zones(
 
 
 @router.get("/vision/zones")
-def get_all_zones(greenhouse_id: Optional[int] = Query(default=None)):
+def get_all_zones(greenhouse_id: Optional[int] = Query(default=None),authorization:Optional[str]=Header(default=None)):
+    owned_vision(greenhouse_id,authorization)
+    latest=latest_for(greenhouse_id)
+    assigned=camera_targets(greenhouse_id)
     out = []
     infected_count = 0
-    for m in TOWER_META:
-        rep = latest_zone_reports.get(m["zone_key"])
+    for m in zone_layout(greenhouse_id):
+        rep = latest.get(m["zone_key"])
         d = rep.get("diagnosis") if rep else None
         if d:
             healthy = bool(d.get("is_healthy", True))
@@ -348,7 +363,7 @@ def get_all_zones(greenhouse_id: Optional[int] = Query(default=None)):
             h = 96 if healthy else max(20, 100 - sev)
             st = "Optimal" if healthy else ("Critical" if d.get("urgency") == "CRITICAL" else "Attention")
             out.append({
-                **m, "camIp": CAMERA_NODES[m["zone_key"]], "connected": True,
+                **m, "camIp": assigned.get(m["zone_key"], "Not assigned"), "connected": True, "camera_status": "Last analyzed image (not live connectivity)",
                 "is_healthy": healthy, "health": h, "status": st,
                 "crop": d.get("crop_name"), "growthStage": d.get("growth_stage"),
                 "ageDays": d.get("estimated_age_days"),
@@ -370,28 +385,30 @@ def get_all_zones(greenhouse_id: Optional[int] = Query(default=None)):
             })
         else:
             out.append({
-                **m, "camIp": CAMERA_NODES[m["zone_key"]], "connected": False,
+                **m, "camIp": assigned.get(m["zone_key"], "Not assigned"), "connected": False,
                 "is_healthy": None, "health": None, "status": "Not Connected",
                 "disease_name_en": "Camera Not Connected", "disease_name_si": "කැමරාව සම්බන්ධ කර නැත",
                 "diagnosis": "කැමරාව සම්බන්ධ කර නැත",
                 "treatment_sinhala": "පරීක්ෂා කිරීමට ඡායාරූපයක් Upload කරන්න.",
                 "action_steps_si": [], "action_steps_en": [], "fertilizer_adjustment": None,
-                "image_url": None, "timestamp": None,
+                "image_url": rep.get("image_url") if rep else None, "timestamp": rep.get("timestamp") if rep else None,
             })
 
     return {
-        "registered_cameras": list(CAMERA_NODES.keys()),
+        "registered_cameras": list(assigned),
         "zones": out,
         "infected_count": infected_count,
-        "disease_alerts": get_active_disease_alerts(),
+        "disease_alerts": get_active_disease_alerts(greenhouse_id),
         "active_fert_override": get_active_fert_override(greenhouse_id) if greenhouse_id else None,
     }
 
 
 @router.post("/disease/apply-fertilizer")
-def apply_disease_fertilizer(req: ApplyFertReq):
-    zkey = _resolve_zone(req.zone_key) or req.zone_key
-    rep = latest_zone_reports.get(zkey)
+def apply_disease_fertilizer(req: ApplyFertReq,authorization:Optional[str]=Header(default=None)):
+    owned_vision(req.greenhouse_id,authorization)
+    zkey = _resolve_zone(req.zone_key, req.greenhouse_id) or req.zone_key
+    if zkey not in {z["zone_key"] for z in zone_layout(req.greenhouse_id)}: raise HTTPException(404,"Unknown zone")
+    rep = latest_for(req.greenhouse_id).get(zkey)
     if not rep or not rep.get("diagnosis"):
         raise HTTPException(404, "No diagnosis found for this zone")
     ov = save_fert_override(req.greenhouse_id, zkey, rep["diagnosis"])
@@ -401,7 +418,8 @@ def apply_disease_fertilizer(req: ApplyFertReq):
 
 
 @router.delete("/disease/reset-fertilizer/{greenhouse_id}")
-def reset_disease_fertilizer(greenhouse_id: int):
+def reset_disease_fertilizer(greenhouse_id: int,authorization:Optional[str]=Header(default=None)):
+    owned_vision(greenhouse_id,authorization)
     init_vision_db()
     conn = sqlite3.connect(DB_PATH)
     conn.execute("UPDATE fertilizer_adjustments SET active=0 WHERE greenhouse_id=?", (greenhouse_id,))
