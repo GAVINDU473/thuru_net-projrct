@@ -1,17 +1,19 @@
-# Python
-__pycache__/
-*.py[cod]
-*.db
-*.sqlite3
-.venv/
-venv/
-
-# Environment & Runtime Artifacts
 .env
-deployed_blocks.json
-deployed_plc_logic.py
+.venv/
+__pycache__/
+*.db
+*.db-*
+private_captures/
 static/captures/
+node_modules/
+dist/
 
-# Node / React Frontend
-agrivoice-ui/node_modules/
-agrivoice-ui/dist/
+.env.*
+!.env.example
+*.sqlite
+*.sqlite3
+*.sqlite3-*
+*.pem
+*.key
+venv/
+*.pyc
