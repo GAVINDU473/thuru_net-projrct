@@ -292,8 +292,8 @@ export default function BlockCodingIDE({ greenhouse, rules, onRulesChanged, live
                     </span>
                     <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/75 font-bold">{validation.engine}</span>
                   </div>
-                  {(lang === "si" || lang === "both") && <p className="font-bold text-sm mt-1">{validation.message_si}</p>}
-                  {(lang === "en" || lang === "both") && <p className="font-semibold text-xs opacity-85 mt-0.5">{validation.message_en}</p>}
+                  {lang === "si" && <p className="font-bold text-sm mt-1">{validation.message_si}</p>}
+                  {lang === "en" && <p className="font-semibold text-xs opacity-85 mt-0.5">{validation.message_en}</p>}
                   <p className="text-[11px] font-semibold mt-1.5 opacity-90">
                     {lang === "en" ? validation.optimal_info_en : validation.optimal_info_si}
                   </p>
