@@ -53,6 +53,8 @@ const int HREG_AI_HEALTH = 2;  // 0 = Healthy, 1 = Alert
 const int IREG_TEMP    = 0;    // Temp x 10 (-999 = සම්බන්ධ නැත)
 const int IREG_LIGHT   = 1;    // Lux (-1 = සම්බන්ධ නැත)
 const int IREG_WATER   = 2;    // % (-1 = සම්බන්ධ නැත)
+const uint16_t PLC_DEVICE_ID = 0; // Set a nonzero per-device ID for verified backup endpoint routing
+const int IREG_DEVICE_ID = 4;
 const int IREG_HW_MASK = 3;    // සම්බන්ධිත Hardware Bitmask
 
 ModbusIP mb;
@@ -182,6 +184,7 @@ void setup() {
   mb.addIreg(IREG_LIGHT, -1);
   mb.addIreg(IREG_WATER, -1);
   mb.addIreg(IREG_HW_MASK, 0);
+  mb.addIreg(IREG_DEVICE_ID, PLC_DEVICE_ID);
 }
 
 void loop() {
