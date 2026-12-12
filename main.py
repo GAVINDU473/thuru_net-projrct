@@ -13,6 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from pymodbus.client import ModbusTcpClient
+from network_controller import NetworkController
 from vision_routes import (
     get_active_disease_alerts,
     get_active_fert_override,
@@ -28,6 +29,9 @@ MODEL_PATH = "agrivoice_ai_model.pkl" if (not os.path.exists("thurunet_ai_model.
 APP_SECRET = os.getenv("APP_SECRET_KEY") or secrets.token_hex(32)
 LIVE_HARDWARE = os.getenv("LIVE_HARDWARE", "false").lower() == "true"
 ALLOWED_PLC_IP = os.getenv("PLC_IP", "192.168.1.150")
+NETWORK = NetworkController(ModbusTcpClient, ALLOWED_PLC_IP, PLC_PORT,
+    backup=os.getenv("PLC_BACKUP_IP", ""), identity=int(os.getenv("PLC_DEVICE_ID", "0") or "0"), db_path=DB_PATH)
+NETWORK.greenhouse_id = os.getenv("LIVE_GREENHOUSE_ID", "")
 ENABLED_CHANNELS = {0} if os.getenv("ENABLE_FAN", "false").lower()=="true" else set()
 ENABLE_SERVO = os.getenv("ENABLE_SERVO", "false").lower() == "true"
 CORS_ORIGINS = [
@@ -354,45 +358,33 @@ def _mask(m: int) -> Dict[str, bool]: return {"temp_sensor": bool(m & 1), "ldr_s
 def _write_coil(ip: str, ch: int, state: bool) -> bool:
     if ch not in ENABLED_CHANNELS and state: return False
     if not LIVE_HARDWARE or ip != ALLOWED_PLC_IP: return False
-    cl = ModbusTcpClient(ip, port=PLC_PORT, timeout=1.8)
-    if not cl.connect(): return False
-    try: return not cl.write_coil(address=ch, value=state).isError()
-    finally: cl.close()
+    return NETWORK.submit('coil', ch, state) is True
 
 def _write_servo(ip: str, ang: int) -> bool:
-    if not ENABLE_SERVO: return False
-    if not LIVE_HARDWARE or ip != ALLOWED_PLC_IP: return False
-    cl = ModbusTcpClient(ip, port=PLC_PORT, timeout=1.8)
-    if not cl.connect(): return False
-    try: return not cl.write_register(address=0, value=max(0, min(90, int(ang)))).isError()
-    finally: cl.close()
+    if not ENABLE_SERVO or not LIVE_HARDWARE or ip != ALLOWED_PLC_IP: return False
+    return NETWORK.submit('servo', 0, max(0, min(90, int(ang)))) is True
 
 def read_plc(ip: str) -> Dict[str, Any]:
-    cl = ModbusTcpClient(ip, port=PLC_PORT, timeout=1.5)
-    if not LIVE_HARDWARE or ip != ALLOWED_PLC_IP or not cl.connect():
+    result = NETWORK.submit('telemetry') if LIVE_HARDWARE and ip == ALLOWED_PLC_IP else None
+    if result is None:
         return {"online": False, "plc_ip": ip, "temperature": None, "light_lux": None, "water_level": None, "relays": {k: None for k in CH_NAME.values()}, "servo_angle": None, "hw_mask": 0, "sensors_connected": _mask(0)}
-    try:
-        regs = cl.read_input_registers(address=0, count=4)
-        coils = cl.read_coils(address=0, count=4)
-        hregs = cl.read_holding_registers(address=0, count=3)
-        hm = regs.registers[3] if (not regs.isError() and len(regs.registers) >= 4) else 0
-        ok = _mask(hm)
-        rt = _i16(regs.registers[0]) if not regs.isError() else -999
-        rl = regs.registers[1] if not regs.isError() else 65535
-        rw = _i16(regs.registers[2]) if not regs.isError() else -1
-        bits = coils.bits[:4] if not coils.isError() else [None] * 4
-        return {
-            "online": True, "plc_ip": ip,
-            "temperature": round(rt / 10.0, 1) if (ok["temp_sensor"] and rt > -500 and rt != -999) else None,
-            "light_lux": rl if (ok["ldr_sensor"] and 0 <= rl < 65535 and os.getenv("LIGHT_SENSOR_MODE", "digital") == "lux") else None,
-            "light_state": ("Bright" if rl == 1 else "Dark") if (ok["ldr_sensor"] and rl in (0,1) and os.getenv("LIGHT_SENSOR_MODE", "digital") == "digital") else None,
-            "water_level": rw if (ok["water_sensor"] and 0 <= rw <= 100) else None,
-            "relays": {CH_NAME[i]: (bool(bits[i]) if bits[i] is not None else None) for i in range(4)},
-            "servo_angle": min(90, hregs.registers[0]) if not hregs.isError() else None,
-            "hw_mask": hm, "sensors_connected": ok,
-        }
-    finally:
-        cl.close()
+    regs, coils, hregs = result
+    hm = regs.registers[3] if (not regs.isError() and len(regs.registers) >= 4) else 0
+    ok = _mask(hm)
+    rt = _i16(regs.registers[0]) if not regs.isError() else -999
+    rl = regs.registers[1] if not regs.isError() else 65535
+    rw = _i16(regs.registers[2]) if not regs.isError() else -1
+    bits = coils.bits[:4] if not coils.isError() else [None] * 4
+    return {
+        "online": True, "plc_ip": ip,
+        "temperature": round(rt / 10.0, 1) if (ok["temp_sensor"] and rt > -500 and rt != -999) else None,
+        "light_lux": rl if (ok["ldr_sensor"] and 0 <= rl < 65535 and os.getenv("LIGHT_SENSOR_MODE", "digital") == "lux") else None,
+        "light_state": ("Bright" if rl == 1 else "Dark") if (ok["ldr_sensor"] and rl in (0,1) and os.getenv("LIGHT_SENSOR_MODE", "digital") == "digital") else None,
+        "water_level": rw if (ok["water_sensor"] and 0 <= rw <= 100) else None,
+        "relays": {CH_NAME[i]: (bool(bits[i]) if bits[i] is not None else None) for i in range(4)},
+        "servo_angle": min(90, hregs.registers[0]) if not hregs.isError() else None,
+        "hw_mask": hm, "sensors_connected": ok,
+    }
 
 
 # --- AUTONOMOUS ENVIRONMENT CONTROLLER ---
@@ -500,10 +492,7 @@ def _sync_all_sync(owner: Optional[str] = None):
             try:
                 g=dict(r)
                 if LIVE_HARDWARE and str(g['id'])==os.getenv('LIVE_GREENHOUSE_ID','') and g['plc_ip']==ALLOWED_PLC_IP:
-                    cl=ModbusTcpClient(g['plc_ip'],port=PLC_PORT,timeout=1.8)
-                    try:
-                        if cl.connect(): cl.write_register(address=3,value=int(time.time())%65535+1)
-                    finally: cl.close()
+                    NETWORK.submit('heartbeat', 3, int(time.time()) % 65535 + 1)
                 sync_greenhouse_cycle(g, log_telemetry=True)
             except Exception as exc: print('PLC cycle error:',type(exc).__name__)
     except Exception:
@@ -542,6 +531,13 @@ def _owned_gh(gh_id: int, uname: str) -> Dict[str, Any]:
     d = dict(row); d["growth_day"] = calc_growth_day(d.get("planted_date"), d.get("growth_day", 1))
     return d
 
+
+@app.get("/api/v1/greenhouses/{gh_id}/network")
+def network_status(gh_id: int, user=Depends(current_user)):
+    gh = _owned_gh(gh_id, user["username"])
+    assigned = LIVE_HARDWARE and str(gh_id) == NETWORK.greenhouse_id and gh["plc_ip"] == ALLOWED_PLC_IP
+    return {"assigned": assigned, "mode": "live" if assigned else "disabled", "gateway": NETWORK.snapshot() if assigned else None,
+            "qos": "application-level priority queue", "failover": "configured endpoint selection; not Ethernet switching"}
 
 @app.get("/")
 def root(): return {"system": "ThuruNet (තුරුනෙට්) Smart Greenhouse & Disease AI", "version": "8.0.0", "status": "online"}
