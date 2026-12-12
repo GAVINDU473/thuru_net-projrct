@@ -1,0 +1,16 @@
+test_all_offline (test_network_controller.NetworkTests.test_all_offline) ... ok
+test_failover_and_failback (test_network_controller.NetworkTests.test_failover_and_failback) ... ok
+test_frame_crc (test_network_controller.NetworkTests.test_frame_crc) ... ok
+test_identity_mismatch_blocks_write (test_network_controller.NetworkTests.test_identity_mismatch_blocks_write) ... ok
+test_modbus_exception_not_online (test_network_controller.NetworkTests.test_modbus_exception_not_online) ... ok
+test_no_backup_without_identity (test_network_controller.NetworkTests.test_no_backup_without_identity) ... ok
+test_no_replay_after_uncertain_write (test_network_controller.NetworkTests.test_no_replay_after_uncertain_write) ... ok
+test_persistent_events (test_network_controller.NetworkTests.test_persistent_events) ... ok
+test_primary_telemetry (test_network_controller.NetworkTests.test_primary_telemetry) ... ok
+test_priority_order (test_network_controller.NetworkTests.test_priority_order) ... ok
+test_validation (test_network_controller.NetworkTests.test_validation) ... ok
+
+----------------------------------------------------------------------
+Ran 11 tests in 0.019s
+
+OK
