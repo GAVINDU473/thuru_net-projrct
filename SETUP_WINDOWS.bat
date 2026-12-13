@@ -8,7 +8,7 @@ if errorlevel 1 goto failed
 if errorlevel 1 goto failed
 if not exist .env .venv\Scripts\python.exe -c "from pathlib import Path; import secrets; Path('.env').write_text(Path('.env.example').read_text().replace('APP_SECRET_KEY=','APP_SECRET_KEY='+secrets.token_hex(32),1))"
 if errorlevel 1 goto failed
-cd agrivoice-ui
+cd frontend
 call npm ci
 if errorlevel 1 goto failed
 call npm run build
