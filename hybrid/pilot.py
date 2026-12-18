@@ -69,9 +69,9 @@ def monitor():
         time.sleep(30)
 
 def transfer(path,gid,owner,site,cursor):
-    from .server import upload,Reading
+    from .server import save_samples,Reading
     def send(rows):
-        return upload([Reading(**r) for r in rows],target=site,site=site)
+        return save_samples([Reading(**r) for r in rows],site)
     return sync(send,path,gid,owner,site,cursor)
 
 def worker(args,site):

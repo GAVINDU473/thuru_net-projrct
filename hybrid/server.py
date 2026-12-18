@@ -27,6 +27,9 @@ class Reading(BaseModel):
 @app.post('/samples')
 def upload(rows:list[Reading],target:str,site=Depends(access('writer'))):
     if target!=site: raise HTTPException(403,'Site mismatch')
+    return save_samples(rows,site)
+
+def save_samples(rows,site):
     if not 1<=len(rows)<=100:
         raise HTTPException(400,'Invalid batch length')
     with db() as run:
