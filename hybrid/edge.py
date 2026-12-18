@@ -47,7 +47,7 @@ def main():
     path,gid,owner=env['TN_LOCAL_DB'],int(env['TN_GID']),env['TN_OWNER']
     cursor=Path.home()/('.thurunet-'+site+'.json')
     def send(rows):
-        res=httpx.post(url+'/samples',json=rows,headers={'Authorization':'Bearer '+key},timeout=10)
+        res=httpx.post(url+'/samples',params={'target':site},json=rows,headers={'Authorization':'Bearer '+key},timeout=10)
         res.raise_for_status()
         return res.json()
     delay=2

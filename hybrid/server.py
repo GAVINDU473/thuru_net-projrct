@@ -25,7 +25,8 @@ class Reading(BaseModel):
     fan:int|None=Field(ge=0,le=1)
 
 @app.post('/samples')
-def upload(rows:list[Reading],site=Depends(access('writer'))):
+def upload(rows:list[Reading],target:str,site=Depends(access('writer'))):
+    if target!=site: raise HTTPException(403,'Site mismatch')
     if not 1<=len(rows)<=100:
         raise HTTPException(400,'Invalid batch length')
     with db() as run:
