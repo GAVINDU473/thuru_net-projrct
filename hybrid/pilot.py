@@ -67,3 +67,54 @@ def monitor():
             state['cloud']='Unavailable / cached data only ('+type(e).__name__+')'
             last=None
         time.sleep(30)
+
+def transfer(path,gid,owner,site,cursor):
+    from .server import upload,Reading
+    def send(rows):
+        return upload([Reading(**r) for r in rows],target=site,site=site)
+    return sync(send,path,gid,owner,site,cursor)
+
+def worker(args,site):
+    cursor=base/(site+'.json')
+    while True:
+        try:
+            n=transfer(args.path,args.gid,args.owner,site,cursor)
+            state['sync']='Caught up' if n<100 else 'Uploading backlog'
+            time.sleep(1 if n==100 else 15)
+        except Exception as e:
+            state['sync']='Paused / '+type(e).__name__
+            time.sleep(60)
+
+def main():
+    import uvicorn
+    from .provision import provision
+    parser=argparse.ArgumentParser()
+    parser.add_argument('--upload',action='store_true')
+    parser.add_argument('--path',type=Path)
+    parser.add_argument('--owner')
+    parser.add_argument('--gid',type=int)
+    args=parser.parse_args()
+    connect()
+    base.mkdir(exist_ok=True)
+    if args.upload:
+        import json,uuid
+        if not (args.path and args.owner and args.gid):parser.error('Specify --path --owner --gid')
+        batch(args.path,args.gid,args.owner,0)
+        binding=base/'assignment.json'
+        identity=[str(args.path.resolve()),args.gid,args.owner,os.environ['TN_POOL_USER']]
+        if binding.exists():
+            saved=json.loads(binding.read_text())
+            if saved['identity']!=identity:parser.error('Assignment changed. Stop and reconcile.')
+            site=str(uuid.UUID(saved['site']))
+            with db() as run:
+                if not run('SELECT 1 FROM tn_sites WHERE site=?',(site,)).fetchone():parser.error('Missing site')
+        else:
+            if input('Upload ALL historical and future readings for this greenhouse? Type UPLOAD: ')!='UPLOAD':return
+            site,_,_=provision()
+            with binding.open('x') as f:json.dump(dict(identity=identity,site=site),f)
+        print('Admin pilot site',site)
+        threading.Thread(target=worker,args=(args,site),daemon=True).start()
+    threading.Thread(target=monitor,daemon=True).start()
+    uvicorn.run(app,host='127.0.0.1',port=8766,access_log=False)
+
+if __name__=='__main__':main()
