@@ -1,0 +1,27 @@
+<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>ThuruNet | Cloud status</title>
+<style>body{background:#eff5ee;color:#173f34;max-width:780px;margin:6vh auto;padding:18px;font:16px/1.55 system-ui}input,article{width:100%;box-sizing:border-box;padding:15px;border-radius:12px;background:white;margin:5px 0;border:1px solid #c5dace;font:inherit}small{color:#436356}header{padding:23px;background:#124738;color:white;border-radius:18px}h1{margin:5px 0}</style>
+<header>THURUNET / LOCAL PILOT<h1>Plant catalogue</h1><div id="health">Connecting…</div></header>
+<p>Local cache · Up to 30 matches · Native ranges do not establish growing suitability.</p>
+<input id="query" placeholder="Name, botanical name, family or region" aria-label="Plant search">
+<section></section>
+<script>
+const input=document.querySelector('input'),out=document.querySelector('section'),msg=document.querySelector('#health')
+let seq=0
+async function update(){
+ const ticket=++seq
+ try{
+ const [s,rows]=await Promise.all(['/status','/plants?q='+encodeURIComponent(input.value)].map(async url=>{
+ const r=await fetch(url,{cache:'no-store'});if(!r.ok)throw Error();return r.json()}))
+ if(ticket!==seq)return
+ msg.textContent=s.cloud+' · '+(s.plants??'—')+' cloud records · Sync: '+s.sync
+ out.replaceChildren()
+ for(const [name,bot,family,region] of rows){
+ const a=document.createElement('article')
+ for(const [tag,v] of [['strong',name],['div',bot],['small',[family,region].filter(Boolean).join(' · ')]]){const el=document.createElement(tag);el.textContent=v;a.append(el)}
+ out.append(a)}
+ if(!rows.length)out.textContent='No cached matches.'
+ }catch{if(ticket===seq)msg.textContent='Local pilot unavailable'}
+}
+input.oninput=update;update();setInterval(update,5000)
+</script>
