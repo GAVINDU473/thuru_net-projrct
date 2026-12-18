@@ -1,0 +1,25 @@
+<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>ThuruNet · Site history</title>
+<style>body{background:#edf5ef;color:#153b33;max-width:800px;margin:6vh auto;padding:16px;font:16px system-ui}b{letter-spacing:3px}input,button{font:inherit;padding:12px;border-radius:8px;border:1px solid #ccc}button{background:#095844;color:white}table{width:100%;background:white;text-align:left;border-collapse:collapse}td,th{padding:12px;border-bottom:1px solid #ddd}th{background:#17453d;color:white}section{overflow:auto}p{overflow-wrap:anywhere}</style>
+<b>THURUNET / READ ONLY</b><h1>Greenhouse history</h1>
+<form><input type=password placeholder="Viewer secret" aria-label="Viewer secret" required autocomplete=off> <button>Load history</button></form>
+<p id="msg" role=status>Latest 50 recorded samples. Historical values may be stale.</p>
+<section><table><thead><tr><th>Site time</th><th>°C</th><th>Light</th><th>Fan coil</th></tr></thead><tbody></tbody></table></section>
+<script>
+const form=document.querySelector('form'),body=document.querySelector('tbody'),msg=document.querySelector('#msg')
+form.onsubmit=async e=>{
+ e.preventDefault();body.replaceChildren();form.querySelector('button').disabled=true
+ const token=form.querySelector('input').value.trim();form.reset();msg.textContent='Loading…'
+ try{
+ const r=await fetch('/history',{headers:{Authorization:'Bearer '+token},cache:'no-store'})
+ if(!r.ok)throw Error()
+ const data=await r.json()
+ msg.textContent='Site '+data.site+' · '+data.samples.length+' records · Historical only'
+ for(const s of data.samples){
+ const row=body.insertRow()
+ for(const v of [s.observed,s.temperature,s.light,['Off','On'][s.fan]])row.insertCell().textContent=v??'—'
+ }
+ }catch{msg.textContent='Check viewer secret or service availability.'}
+ finally{form.querySelector('button').disabled=false}
+}
+</script>

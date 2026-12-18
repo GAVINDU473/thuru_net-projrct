@@ -42,3 +42,10 @@ def history(site=Depends(access('reader'))):
     with db() as run:
         data=run('SELECT sample_id,observed,temperature,light,mask,fan FROM tn_samples WHERE site=? ORDER BY sample_id DESC LIMIT 50',(site,)).fetchall()
     return {'site':site,'samples':[dict(zip(Reading.model_fields,row)) for row in data]}
+
+from pathlib import Path
+from fastapi.responses import HTMLResponse
+
+@app.get('/',response_class=HTMLResponse)
+def dashboard():
+    return Path(__file__).with_name('dashboard.html').read_text(encoding='utf8')
