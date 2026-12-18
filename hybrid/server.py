@@ -35,3 +35,9 @@ def upload(rows:list[Reading],site=Depends(access('writer'))):
             if run('SELECT observed,temperature,light,mask,fan FROM tn_samples WHERE site=? AND sample_id=?',args[:2]).fetchone()!=args[2:]:
                 raise HTTPException(409,'Sample ID reused with different data')
     return {'site':site,'ack':rows[-1].sample_id}
+
+@app.get('/history')
+def history(site=Depends(access('reader'))):
+    with db() as run:
+        data=run('SELECT sample_id,observed,temperature,light,mask,fan FROM tn_samples WHERE site=? ORDER BY sample_id DESC LIMIT 50',(site,)).fetchall()
+    return {'site':site,'samples':[dict(zip(Reading.model_fields,row)) for row in data]}
