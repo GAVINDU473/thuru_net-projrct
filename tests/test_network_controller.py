@@ -5,7 +5,7 @@ import tempfile
 import threading
 import time
 import unittest
-from network_controller import NetworkController, encode_frame, decode_frame
+from backend.network_controller import NetworkController, encode_frame, decode_frame
 
 
 class Response:

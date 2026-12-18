@@ -5,7 +5,7 @@ from typing import Literal, Optional
 import requests
 from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, Field
-from vision_routes import camera_targets, DB_PATH, log_task, run_vision_pipeline, owned_vision, physical_vision
+from backend.vision_routes import camera_targets, DB_PATH, log_task, run_vision_pipeline, owned_vision, physical_vision
 scheduler_router=APIRouter(prefix='/api/v1/vision',tags=['Vision Scheduler'])
 class ModeUpdateRequest(BaseModel):
     mode:Literal['EVERY_48_HOURS','REALTIME','OFF']='EVERY_48_HOURS'
