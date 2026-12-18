@@ -41,3 +41,24 @@ class SyncTests(unittest.TestCase):
     def test_owner(self):
         with self.assertRaises(ValueError):
             sync(self.post,*self.args[:2],'wrong',*self.args[3:])
+    def test_lost_reply(self):
+        def lose(rows):
+            self.post(rows)
+            raise TimeoutError()
+        with self.assertRaises(TimeoutError): sync(lose,*self.args)
+        self.assertFalse(self.args[-1].exists())
+        self.assertEqual(sync(self.post,*self.args),1)
+        self.assertEqual(sync(self.post,*self.args),0)
+        self.assertEqual(len(self.get(self.r).json()['samples']),1)
+    def test_conflict_rollback(self):
+        sync(self.post,*self.args)
+        row=self.get(self.r).json()['samples'][0]
+        self.assertEqual(self.put([dict(row,sample_id=3),dict(row,fan=1)]).status_code,409)
+        self.assertEqual(len(self.get(self.r).json()['samples']),1)
+    def test_wrong_receipt(self):
+        with self.assertRaises(ValueError):sync(lambda rows:{},*self.args)
+        self.assertFalse(self.args[-1].exists())
+    def test_offline(self):
+        def down(rows):raise ConnectionError()
+        with self.assertRaises(ConnectionError):sync(down,*self.args)
+        self.assertEqual(sync(self.post,*self.args),1)
