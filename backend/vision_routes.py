@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from pymodbus.client import ModbusTcpClient
 
-from disease_detector import analyze_plant_disease
+from backend.disease_detector import analyze_plant_disease
 
 load_dotenv()
 

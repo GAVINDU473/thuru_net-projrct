@@ -13,15 +13,15 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from pymodbus.client import ModbusTcpClient
-from network_controller import NetworkController
-from vision_routes import (
+from backend.network_controller import NetworkController
+from backend.vision_routes import (
     get_active_disease_alerts,
     get_active_fert_override,
     init_vision_db,
     log_task,
     router as vision_router,
 )
-from vision_scheduler import scheduler_router, vision_background_loop
+from backend.vision_scheduler import scheduler_router, vision_background_loop
 
 PLC_PORT = int(os.getenv("PLC_PORT", "502"))
 DB_PATH = "agrivoice_production.db" if (not os.path.exists("thurunet_production.db") and os.path.exists("agrivoice_production.db")) else "thurunet_production.db"
@@ -724,5 +724,5 @@ def tasks(greenhouse_id: Optional[int] = None, limit: int = 40, user=Depends(cur
     c.close()
     return {"tasks": [{"id": r["id"], "title": r["title"], "channel": r["channel"], "status": r["status"], "time": r["created_at"][-5:], "date": r["created_at"][:10]} for r in rows]}
 
-from portal_reports import install_reports
+from backend.portal_reports import install_reports
 install_reports(app, _db, _owned_gh, current_user, get_crop_plan, compute_yield_forecast, _fetch_enriched_rules)
