@@ -1,0 +1,18 @@
+.tn-twin,.tw-layout{display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}
+.tn-twin{color:#174539}
+.tn-twin :is(section,header){min-width:0;padding:clamp(14px,2vw,26px);background:white;border-radius:20px;border:1px solid #dbe8df}
+.tn-twin header{background:linear-gradient(115deg,#103f35,#216646);color:white}
+.tn-twin h2{font-size:clamp(22px,3vw,32px);font-weight:750}
+.tn-twin h3,.tn-twin b{display:block;font-size:18px;font-weight:700}
+.tn-twin .tw-row{display:flex;flex-wrap:wrap;align-items:center;gap:12px;justify-content:space-between;margin:18px 0;font-size:13px}
+.tn-twin button{cursor:pointer;background:#edf5ee;border:1px solid #c9dece;padding:8px 14px;color:#174539;border-radius:18px;font-weight:650}
+.tn-twin button[aria-pressed=true]{background:#11634a;color:white}
+.tn-twin label{display:block;margin:16px 0;font-size:14px}
+.tn-twin strong{float:right}
+.tn-twin input[type=range]{display:block;width:100%;padding:0;margin-top:7px;accent-color:#147256}
+.tw-hot,.tw-ok{padding:12px;border-radius:12px;background:#e2f5e9}
+.tw-hot{background:#ffeed9;color:#983d12}
+.tn-twin details{font-size:14px;cursor:pointer}
+@media(min-width:900px){.tw-layout{grid-template-columns:minmax(0,1.7fr) minmax(300px,1fr)}}
+@keyframes tnSpin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:no-preference){.tn-twin .tn-spin{animation:tnSpin 1.4s linear infinite;transform-box:fill-box;transform-origin:center}}
