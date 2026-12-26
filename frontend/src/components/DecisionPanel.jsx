@@ -1,3 +1,4 @@
+import {scenarioCsv} from './scenarioCsv.mjs'
 import React,{useState} from 'react'
 import {compare} from './decisions.mjs'
 import './decision.css'
@@ -42,6 +43,7 @@ export default function DecisionPanel({p,h,set,t}){
    <button disabled={same} onClick={()=>set({...p,fan:best.fan,shade:best.shade})}>{same?t('දැනටමත් තෝරා ඇත','Already selected'):t('අනුකරණයේ යොදන්න','Preview in simulation')}</button>
   </div>}
   <small>Illustrative light floor. Power affects cost and energy only. Check the full temperature curve before interpreting the endpoint.</small>
+  <div className="tw-row"><a download="ThuruNet-simulation.csv" href={"data:text/csv;charset=utf-8,"+encodeURIComponent(scenarioCsv(rows,p,h,floor,valid?rate:null))}>↓ Export simulation CSV</a></div>
   <details><summary>{t('සියලු ප්‍රතිඵල','All scenarios')} · simulated</summary>
    <div style={{overflowX:'auto'}}><table>
     <thead><tr>{['Fans','Shade','°C','klx','Min ≥ limit','kWh','LKR','Targets'].map(k=><th key={k}>{k}</th>)}</tr></thead>

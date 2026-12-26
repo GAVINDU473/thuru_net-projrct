@@ -35,3 +35,14 @@ test('cost only uses user-supplied rate',()=>{
  assert.throws(()=>compare(p,15,0,-1))
 })
 test('unknown fan load blocks ranking',()=>assert.equal(compare({...p,power:0},15,0).best,undefined))
+import {scenarioCsv} from './scenarioCsv.mjs'
+test('export labels simulated rows and preserves missing prices',()=>{
+ const lines=scenarioCsv(compare(p,15,20).rows,p,15,20,null).split('\r\n')
+ assert.equal(lines.length,23)
+ for(const line of lines.slice(1)){
+  const fields=line.split(',')
+  assert.equal(fields.length,17)
+  assert.equal(fields[0],'simulation')
+  assert.equal(fields[15],'')
+ }
+})
