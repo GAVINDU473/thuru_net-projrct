@@ -34,7 +34,29 @@ def direct(text):
                     return ch,action
 
 
+def canonical_condition(text):
+    """Rewrite complete comparative clauses, retaining the original action for validation."""
+    number = r'([0-9]{1,2}(?:\.[0-9])?)'
+    english = re.fullmatch(
+        r'(.+?) (?:if|when) (?:it gets|it is|the temperature is|temperature is) '
+        r'(hotter than|warmer than|above|below|cooler than|colder than) '
+        + number + r'(?: degrees(?: celsius)?| ?°?c)?', text)
+    if english:
+        command, comparison, value = english.groups()
+        op = 'above' if comparison in ('hotter than', 'warmer than', 'above') else 'below'
+        return f'temperature {op} {value} {command}'
+    local = re.fullmatch(
+        r'(?:අංශක )?' + number +
+        r'(?: ?ta| ?ට) (?:wada|වඩා) (?:rasnei|rasne|rasnai|රස්නෙ|රස්නේ|රස්නයි|උණුසුම්) '
+        r'(?:nam|nan|නම්|වුණොත්|වුනොත්) (.+)', text)
+    if local:
+        value, command = local.groups()
+        return f'temperature above {value} {command}'
+    return text
+
+
 def clause(text,second):
+    text = canonical_condition(text)
     prefix=r'(?:(?:if|when) )?(?:the )?(?:temperature|temp|ushnathwaya|ushnathvaya|උෂ්ණත්වය)(?: eka)? '
     m=re.match(prefix,text)
     if m:

@@ -18,3 +18,24 @@ class VoiceIntent(unittest.TestCase):
         self.assertEqual(parse('Dan greenhouse eke temperature eka kiyada?')['kind'],'status')
     def test_decimal(self):
         self.assertEqual(parse('Temperature above 30.5 fan on')['rules'][0]['threshold'],30.5)
+
+    def test_hotter_paraphrases(self):
+        for s in ['Start the fan when it gets warmer than 31.5 degrees Celsius',
+                  '31.5 ta wada rasnai nam fan eka on karanna',
+                  'අංශක 31.5ට වඩා උණුසුම් නම් ෆෑන් එක දාන්න']:
+            self.assertEqual(parse(s),dict(kind='draft',rules=[dict(
+                sensor='Temperature',operator='>',threshold=31.5,unit='°C',device='Y0_FAN',action='ON')]))
+
+    def test_action_first_pair(self):
+        result=parse('Start the fan if it gets hotter than 32 degrees and stop the fan when it gets cooler than 26 degrees')
+        self.assertEqual([(r['operator'],r['threshold'],r['action']) for r in result['rules']],
+                         [('>',32,'ON'),('<',26,'OFF')])
+
+    def test_comparative_rejections(self):
+        for s in ['Do not start the fan if it gets hotter than 30 degrees',
+                  'Start the fan if it gets hotter than 31 degrees Fahrenheit',
+                  'Stop the fan if it gets hotter than 31 degrees',
+                  '30ta wada rasnei nam fan eka danna epa',
+                  'අංශක 30ට වඩා රස්නෙ නම් පංකාව දාන්න එපා',
+                  'Start the pump when it gets hotter than 30 degrees']:
+            self.assertEqual(parse(s)['kind'],'clarify',s)
