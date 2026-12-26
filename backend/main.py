@@ -696,15 +696,18 @@ def set_servo(gh_id: int, cmd: ServoReq, user=Depends(current_user)):
 def voice(gh_id: int, req: VoiceReq, user=Depends(current_user)):
     gh = _owned_gh(gh_id, user["username"]); t = req.transcript.strip().lower()
     if not t or len(t)>500: raise HTTPException(400, "Invalid command")
-    if any(w in t for w in ("temperature", "status", "report", "how", "what", "උෂ්ණත්ව", "කොහොම", "කීයද")):
+    from .voice_intent import parse
+    intent = parse(t)
+    if intent["kind"] == "draft":
+        return {"ok": True, "drafts": intent["rules"], "message_en": "Draft only. Review and save each rule in Block Studio.", "message_si": "කෙටුම්පතක් පමණි. Block Studio තුළ එක් එක් නීතිය පරීක්ෂා කර සුරකින්න."}
+    if intent["kind"] == "clarify":
+        return {"ok": False, "message_en": "No action. Specify one device and ON/OFF or a clear fan temperature rule. Timers are unsupported.", "message_si": "කිසිවක් කළේ නැත. උපාංගය සහ ON/OFF හෝ පංකා උෂ්ණත්ව නීතිය පැහැදිලි කරන්න."}
+    if intent["kind"] == "status":
         st = read_plc(gh["plc_ip"] if str(gh_id)==os.getenv("LIVE_GREENHOUSE_ID", "") else "unassigned")
         msg = f"{gh['name']}: PLC {'online' if st['online'] else 'offline'}; temperature {st['temperature'] if st['temperature'] is not None else 'not connected'}; moisture {st['water_level'] if st['water_level'] is not None else 'not connected'}."
         return {"ok": True, "message_en": msg, "message_si": msg}
-    on = bool(re.search(r"\b(on|start|enable)\b",t)) or any(x in t for x in ("ඔන්", "දාන්න", "සක්‍රීය"))
-    off = bool(re.search(r"\b(off|stop|disable)\b",t)) or any(x in t for x in ("ඕෆ්", "නවත්ත", "වහන්න"))
-    targets = [k for k,words in [(0,("fan","පංකා","ෆෑන්")),(1,("pump","water","වතුර","පොම්ප")),(2,("fert","පොහොර")),(3,("aux","light","ලයිට්"))] if any(w in t for w in words)]
-    if len(targets)==1 and on != off:
-        ch=targets[0]
+    if intent["kind"] == "confirm":
+        ch, on = intent["channel"], intent["state"]
         return {"ok": True,"requires_confirmation":True,"channel":ch,"state":on,"message_en":f"Confirm {CH_NAME[ch]} {'ON' if on else 'OFF'}", "message_si":f"{CH_NAME[ch]} {'ON' if on else 'OFF'} තහවුරු කරන්න"}
     # Unrestricted questions are advisory only; generated text cannot dispatch commands.
     if os.getenv("GEMINI_API_KEY") and os.getenv("GEMINI_MODEL"):
