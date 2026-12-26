@@ -57,13 +57,12 @@ export default function VoiceChat({gh,t,lang,online,history,reply,review,confirm
     <button key={q} disabled={disabled} onClick={()=>run(q)}><Icon size={16}/>{t(si,q)}</button>)}
    {reply?.topic&&<button disabled={disabled} onClick={()=>run('Check again')}>{t('ආයෙත් බලන්න','Check again')}</button>}
   </div>
-  <GeminiMic ghId={gh?.id} blocked={listening||reply?.pending||review} busy={setCloudBusy} prepare={stop} edit={edit} t={t}/>
   <div className="vc-compose">
    <select disabled={disabled} aria-label="Speech language" value={micLang} onChange={e=>{stop();edit("");setMicLang(e.target.value)}}>
     <option value="si-LK">Mic · සිංහල (LK)</option><option value="en-US">Mic · English (US)</option>
    </select>
-   <button disabled={cloudBusy||reply?.pending} onClick={()=>{stop();startMic()}} className="vc-mic">{listening?<MicOff size={17}/>:<Mic size={17}/>}
-    {listening?t('නවත්වන්න','Stop'):t('කියන්න','Speak')}</button>
+   {micLang==='si-LK' ? <GeminiMic ghId={gh?.id} blocked={listening||reply?.pending||review} busy={setCloudBusy} prepare={stop} edit={edit} t={t}/> : <button disabled={cloudBusy||reply?.pending} onClick={()=>{stop();startMic()}} className="vc-mic">{listening?<MicOff size={17}/>:<Mic size={17}/>}
+    {listening?t('නවත්වන්න','Stop'):t('කියන්න','Speak')}</button>}
    <input aria-label="Transcript" maxLength={500} disabled={disabled} value={txt} onChange={e=>edit(e.target.value)}
     onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing)run(txt)}} placeholder={t('ඔබේ ප්‍රශ්නය ලියන්න','Type or review your transcript…')}/>
    <button className="vc-send" disabled={disabled||!txt.trim()} aria-label="Send" onClick={()=>run(txt)}><Send size={18}/></button>

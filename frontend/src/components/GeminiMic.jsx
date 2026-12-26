@@ -1,3 +1,4 @@
+import {Mic,MicOff} from 'lucide-react'
 import React,{useState,useEffect,useRef} from 'react'
 import {API_BASE} from '../services/api'
 import {decodeClip} from './voiceWav.mjs'
@@ -79,14 +80,20 @@ export default function GeminiMic({ghId,blocked,busy,prepare,edit,t}){
       if(ref.current===job)reset(t('හඬ හඳුනාගත නොහැක. නැවත උත්සාහ කරන්න.','Could not transcribe. Try a new clip or use Speak.'))
     }
   }
-  return <div className="vc-controls">
-    {phase==='idle'&&<button disabled={blocked||!ghId} onClick={record}>Gemini · {t('හඬ පටිගත කරන්න','Record Sinhala / English')}</button>}
-    {phase==='record'&&<button onClick={()=>ref.current?.stop()}>{t('නවත්වන්න','Stop recording')}</button>}
+  const recording=phase==='record'
+  return <>
+    <button type="button" className="vc-mic" disabled={!recording&&(blocked||!ghId||phase!=='idle')}
+      onClick={recording?()=>ref.current?.stop():record}>
+      {recording?<MicOff size={17}/>:<Mic size={17}/>}
+      {recording?t('නවත්වන්න','Stop'):t('කියන්න','Speak')}
+    </button>
+    {(message||phase!=='idle')&&<div className="vc-controls" style={{order:5,flexBasis:'100%',minWidth:0}}>
     {phase==='preview'&&<>
       <audio controls style={{maxWidth:'100%'}} src={ref.current?.url}/>
       <button disabled={blocked} onClick={upload}>{t('හඬ Google Gemini වෙත යවන්න','Send audio to Google Gemini')}</button>
     </>}
     {phase!=='idle'&&<button onClick={()=>reset()}>{phase==='sending'?t('බලා සිටීම නවත්වන්න','Stop waiting'):t('ඉවත් කරන්න','Discard')}</button>}
     <small role="status">{message}</small>
-  </div>
+    </div>}
+  </>
 }
