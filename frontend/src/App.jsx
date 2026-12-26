@@ -1,8 +1,10 @@
+import VoiceChat from "./components/VoiceChat.jsx"
+import {activeReview,appendTurn} from "./components/voiceThread.mjs"
 import {followup} from './components/statusFollowup.mjs'
 import React, { useCallback, useEffect, useState, useRef } from "react";
 import {
   Leaf, LayoutDashboard, BarChart3, Sliders, ClipboardList, Plus, LogOut,
-  Droplets, Thermometer, Sun, Mic, MicOff, Send, Fan, Zap, Sparkles,
+  Droplets, Thermometer, Sun, Fan, Zap, Sparkles,
   Wifi, WifiOff, AlertTriangle, CheckCircle2, Download, Gauge, Trash2,
   TrendingUp, Activity, Bot, Calendar, RefreshCw, Power, Bug, Moon, Eye, EyeOff, ArrowRight, Globe
 } from "lucide-react";
@@ -194,6 +196,7 @@ export default function App() {
   },[gh?.id,user?.username])
   useEffect(()=>{
     setListening(false)
+    setVoiceRes(old=>old?.pending?null:old)
     return ()=>{
       voiceSeq.current++
       const mic=micRef.current
@@ -212,17 +215,20 @@ export default function App() {
       setVoiceRes({ok:false,message_en:"Ask for a reading first.",message_si:"මුලින්ම සංවේදක අගයක් අහන්න."})
       return
     }
+    setVoiceRes({pending:true,message_en:"Checking…",message_si:"පරීක්ෂා කරමින්…"})
     const res=await api.sendVoice(gh.id,question)
     if(key!==activeRef.current||seq!==voiceSeq.current)return
     const data=res.ok?res.data:{ok:false,message_si:res.error,message_en:res.error}
     if(data.topic)lastReading.current={owner:key,topic:data.topic}
     setVoiceRes({...data,owner:key,seq})
-    setVoiceHistory(h=>[{text:txt,kind:data.drafts?'Draft':data.requires_confirmation?'Review':data.ok?'Reply':'Unresolved'},...h].slice(0,8))
+    setVoiceTxt("")
+    setVoiceHistory(h=>appendTurn(h,key,seq,txt,data))
+
   }
   const confirmVoice=async()=>{
     if(!gh||!voiceRes?.requires_confirmation||voiceRes.owner!==activeRef.current||voiceRes.seq!==voiceSeq.current)return
     const seq=++voiceSeq.current
-    setVoiceRes(null)
+    setVoiceRes({pending:true,message_en:"Sending…",message_si:"යවමින්…"})
     const r=await api.setRelay(gh.id,voiceRes.channel,voiceRes.state)
     if(seq!==voiceSeq.current)return
     setVoiceRes(r.ok?r.data:{ok:false,message_en:r.error,message_si:r.error})
@@ -413,31 +419,13 @@ export default function App() {
             </>
           )}
 
-          {tab === "voice" && <Panel title="Voice AI assistant" subtitle="Review the transcript before sending. Singlish can also be typed.">                  <div className="bg-[#0D2218] text-white rounded-2xl p-3.5">
-                    <div className="flex justify-between items-center mb-2">
-                      <span className="text-xs font-bold flex items-center gap-1.5"><Mic className="w-3.5 h-3.5 text-[#FBC943]" /> {t("තුරුනෙට් වොයිස් පාලනය", "ThuruNet Voice")}</span>
-                      <select aria-label="Speech language" disabled={listening} className="text-black bg-white rounded-lg p-1" value={micLang} onChange={e=>setMicLang(e.target.value)}>
-                        <option value="">Auto · UI</option><option value="si-LK">සිංහල</option><option value="en-US">English</option>
-                      </select>
-                      <button onClick={startMic} className={`px-3 py-1 rounded-full text-[11px] font-extrabold inline-flex items-center gap-1 ${listening ? "bg-red-500 animate-pulse" : "bg-[#FBC943] text-[#142921]"}`}>{listening ? <MicOff className="w-3 h-3" /> : <Mic className="w-3 h-3" />}{listening ? "..." : t("කතා කරන්න", "Speak")}</button>
-                    </div>
-                    <div className="flex gap-1.5">
-                      <input value={voiceTxt} maxLength={500} disabled={listening} onChange={(e) => editVoice(e.target.value)} onKeyDown={(e) => e.key === "Enter" && runVoice(voiceTxt)} placeholder={t("ෆෑන් ඔන් කරන්න","Turn on the fan")} className="flex-1 px-3 py-1.5 rounded-xl bg-white/10 text-xs outline-none" />
-                      <button onClick={() => runVoice(voiceTxt)} className="px-3 py-1.5 rounded-xl bg-[#2D6A4F]"><Send className="w-3.5 h-3.5" /></button>
-                    </div>
-                    <div className="flex flex-wrap gap-2 my-3">
-                      {["If temperature is above 30 turn fan on and below 25 turn fan off","Temperature eka 30ta wadi nam fan eka danna","උෂ්ණත්වය 30ට වැඩි නම් ෆෑන් එක දාන්න"].map((sample,i)=><button disabled={listening} className="text-xs underline" key={i} onClick={()=>editVoice(sample)}>{["English example","Singlish","සිංහල"][i]}</button>)}
-                    </div>
-                    {voiceRes?.owner===activeRef.current&&voiceRes?.drafts?.map(r=><p key={r.operator}>IF Temperature {r.operator} {r.threshold} °C → FAN {r.action}</p>)}
-                    {voiceRes?.owner===activeRef.current&&voiceRes?.drafts?.length>0&&<button className="tn-button mt-2" onClick={()=>setTab("blocks")}>{t("Block Studio වෙත යන්න","Review in Block Studio")}</button>}
-                    <div className="flex flex-wrap gap-2 py-2 text-xs">
-                      {["Temperature","Light level","Fan status","Water level"].map(q=><button key={q} disabled={listening} className="rounded-xl border px-3 py-2" onClick={()=>{editVoice(q);runVoice(q)}}>{q}</button>)}
-                      {voiceRes?.topic&&<button disabled={listening} className="rounded-xl border px-3 py-2" onClick={()=>{editVoice("Check again");runVoice("Check again")}}>{t("ආයෙත් බලන්න","Check again")}</button>}
-                    </div>
-                    {voiceHistory.length>0&&<details className="text-xs py-2"><summary>Recent inputs · session only</summary>{voiceHistory.map((x,i)=><button className="block py-1" key={i} disabled={listening} onClick={()=>editVoice(x.text)}>{x.kind} · {x.text}</button>)}</details>}
-                    {voiceRes?.requires_confirmation && voiceRes.seq===voiceSeq.current && voiceRes.owner===activeRef.current && <button className="tn-button mt-2" onClick={confirmVoice}>Confirm hardware command</button>}
-                    {voiceRes && <p role="status" className={`text-sm mt-2 p-3 rounded-xl bg-white/10 ${voiceRes.ok ? "text-emerald-300" : "text-amber-300"}`}>{t(voiceRes.message_si, voiceRes.message_en)}</p>}
-                  </div></Panel>}
+          {tab === "voice" && <VoiceChat key={activeRef.current} {...{gh,t,lang,online,listening,startMic,micLang,setMicLang}}
+            history={voiceHistory.filter(x=>x.owner===activeRef.current)}
+            reply={!voiceRes?.owner||voiceRes.owner===activeRef.current?voiceRes:null}
+            review={activeReview(voiceRes,activeRef.current,voiceSeq.current)}
+            confirm={confirmVoice} blocks={()=>setTab("blocks")}
+            txt={voiceTxt} edit={editVoice} run={runVoice}
+            clear={()=>{editVoice("");lastReading.current=null;setVoiceHistory([])}}/>}
           {tab === "blocks" && <><Panel title="Block Studio" subtitle="Validated temperature/fan rules can execute when live hardware and Auto-Pilot are enabled. Other saved rules are advisory until commissioned."/><BlockCodingIDE key={gh?.id} voiceDrafts={voiceRes?.owner===activeRef.current?voiceRes?.drafts:null} greenhouse={gh} rules={rules} onRulesChanged={syncGh} liveTemp={tel?.temperature} lang={lang} t={t}/></>}
           {["crop","growth","fertigation"].includes(tab) && <CropPanel gh={gh} plan={plan} mode={tab}/>}
           {["reports","inventory","trading"].includes(tab) && gh && <ReportsPanel key={gh.id+tab} gh={gh} initial={tab==="inventory"?"Inventory":tab==="trading"?"Trading & Finance":"Harvest"}/>}

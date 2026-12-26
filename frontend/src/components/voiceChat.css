@@ -1,0 +1,27 @@
+.vchat{background:#f1f6f2;color:#143c32;border:1px solid #c8ded3;border-radius:22px;overflow:hidden;font:15px/1.55 system-ui}
+.vchat :is(header,.vc-controls,.vc-compose,.vc-wave){display:flex;gap:9px;align-items:center;flex-wrap:wrap}
+.vchat header{background:linear-gradient(115deg,#0b392f,#196c4c);padding:20px;color:white}
+.vchat header span{margin-left:auto;font-size:13px;color:#ffe4a4}
+.vchat header small,.vchat article small{display:block;opacity:.85}
+.vchat :is(button,input,select){width:auto;display:inline-flex;align-items:center;gap:6px;background:white;color:#174839;border-radius:13px;border:1px solid #c7ded0;padding:9px 13px;font-size:14px}
+.vchat button{cursor:pointer;font-weight:600}
+.vchat button:hover{box-shadow:0 0 0 2px #71bfa3}
+.vchat button:disabled{opacity:.55;cursor:default}
+.vchat .vc-log{height:clamp(280px,40vh,490px);overflow:auto;padding:20px;overflow-wrap:anywhere}
+.vchat .vc-empty{text-align:center;margin:55px auto}
+.vchat .vc-empty svg{margin:auto;color:#27825f}
+.vchat h2{font-size:21px;font-weight:700;margin:12px 0}
+.vchat article,.vchat .vc-user{width:fit-content;max-width:88%;border-radius:16px 16px 16px 3px;background:white;padding:12px 16px;margin:10px 0}
+.vchat .vc-user{margin-left:auto;background:#145941;color:white;border-radius:16px 16px 3px}
+.vchat .vc-note{border-left:4px solid #edb541}
+.vchat article button{padding:3px 8px;font-size:12px;margin-top:8px}
+.vchat .vc-rule{background:#e6f4ed;padding:8px;margin-top:6px;border-radius:8px}
+.vchat .vc-controls,.vchat .vc-wave{margin:12px 16px}
+.vchat .vc-compose{background:white;padding:12px;margin:0 14px;border-radius:18px}
+.vchat .vc-compose input{flex:1;min-width:120px}
+.vchat .vc-send{background:#105c46;color:white}
+.vchat .vc-mic{background:#ffda68}
+.vchat .vc-wave i{width:4px;height:22px;background:#187650;border-radius:4px}
+@media(prefers-reduced-motion:no-preference){.vchat .vc-wave i{animation:vcPulse .55s ease-in-out infinite alternate}}
+@keyframes vcPulse{from{transform:scaleY(.2)}to{transform:scaleY(1)}}
+@media(max-width:620px){.vchat .vc-compose input{order:-1;flex-basis:100%}.vchat .vc-send{margin-left:auto}.vchat header span{margin-left:0}}
