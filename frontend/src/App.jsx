@@ -175,25 +175,65 @@ export default function App() {
     syncGh();
   };
 
-  const runVoice = async (txt) => {
-    if (!gh || !txt.trim()) return;
-    const requestKey=activeRef.current;
-    const res = await api.sendVoice(gh.id, txt.trim());
-    if(requestKey!==activeRef.current)return;
-    setVoiceRes(res.ok ? res.data : { ok: false, message_si: res.error, message_en: res.error });
-    syncGh();
-  };
-  const confirmVoice=async()=>{if(!voiceRes?.requires_confirmation||!gh)return;const r=await api.setRelay(gh.id,voiceRes.channel,voiceRes.state);setVoiceRes(r.ok?r.data:{ok:false,message_en:r.error,message_si:r.error});syncGh()};
-
-  const startMic = () => {
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) return setVoiceRes({ ok: false, message_si: "Mic සහාය නැත — කොටුවේ ටයිප් කර යවන්න.", message_en: "Type below." });
-    const rec = new SR(); rec.lang = lang === "en" ? "en-US" : "si-LK";
-    rec.onstart = () => setListening(true); rec.onend = () => setListening(false);
-    rec.onresult = (e) => { const s = e.results[0][0].transcript; setVoiceTxt(s); };
-    rec.onerror=()=>{setListening(false);setVoiceRes({ok:false,message_en:"Speech recognition unavailable. Type your command.",message_si:"Command එක type කරන්න."})};
-    rec.start();
-  };
+  const voiceSeq=useRef(0)
+  const micRef=useRef(null)
+  const [micLang,setMicLang]=useState("")
+  const [voiceHistory,setVoiceHistory]=useState([])
+  const editVoice=value=>{
+    voiceSeq.current++
+    setVoiceTxt(value)
+    setVoiceRes(null)
+  }
+  useEffect(()=>{
+    setVoiceHistory([])
+    setVoiceTxt("")
+    setVoiceRes(null)
+  },[gh?.id,user?.username])
+  useEffect(()=>{
+    setListening(false)
+    return ()=>{
+      voiceSeq.current++
+      const mic=micRef.current
+      micRef.current=null
+      mic?.abort()
+    }
+  },[tab,gh?.id,user?.username])
+  const runVoice=async txt=>{
+    if(!gh||!txt.trim()||micRef.current)return
+    const key=activeRef.current,seq=++voiceSeq.current
+    setVoiceRes(null)
+    const res=await api.sendVoice(gh.id,txt.trim())
+    if(key!==activeRef.current||seq!==voiceSeq.current)return
+    const data=res.ok?res.data:{ok:false,message_si:res.error,message_en:res.error}
+    setVoiceRes({...data,owner:key,seq})
+    setVoiceHistory(h=>[{text:txt,kind:data.drafts?'Draft':data.requires_confirmation?'Review':data.ok?'Reply':'Unresolved'},...h].slice(0,8))
+  }
+  const confirmVoice=async()=>{
+    if(!gh||!voiceRes?.requires_confirmation||voiceRes.owner!==activeRef.current||voiceRes.seq!==voiceSeq.current)return
+    const seq=++voiceSeq.current
+    setVoiceRes(null)
+    const r=await api.setRelay(gh.id,voiceRes.channel,voiceRes.state)
+    if(seq!==voiceSeq.current)return
+    setVoiceRes(r.ok?r.data:{ok:false,message_en:r.error,message_si:r.error})
+    syncGh()
+  }
+  const startMic=()=>{
+    if(micRef.current){micRef.current.stop();return}
+    const SR=window.SpeechRecognition||window.webkitSpeechRecognition
+    const fail=()=>setVoiceRes({ok:false,message_en:"Speech unavailable. Type below.",message_si:"හඬ පහසුකම නැත. පහතින් ලියන්න."})
+    editVoice("")
+    if(!SR)return fail()
+    try{
+      const rec=new SR()
+      micRef.current=rec
+      rec.lang=micLang||(lang==="en"?"en-US":"si-LK")
+      rec.onresult=e=>{if(micRef.current===rec)editVoice(e.results[0][0].transcript)}
+      rec.onerror=()=>{if(micRef.current===rec)fail()}
+      rec.onend=()=>{if(micRef.current===rec){micRef.current=null;setListening(false)}}
+      rec.start()
+      setListening(true)
+    }catch{micRef.current=null;setListening(false);fail()}
+  }
 
   const exportCSV = () => {
     const csv = "ID,Title,Channel,Status,Date,Time\n" + tasks.map((x) => [x.id,x.title,x.channel,x.status,x.date,x.time].map(v=>'"'+String(v??'').replace(/^[=+\-@\t\r]/,"'$&").replaceAll('"','""')+'"').join(',')).join("\n");
@@ -362,19 +402,28 @@ export default function App() {
             </>
           )}
 
-          {tab === "voice" && <Panel title="Voice AI assistant" subtitle="Speak or type in Sinhala/English. Review hardware commands before confirming.">                  <div className="bg-[#0D2218] text-white rounded-2xl p-3.5">
+          {tab === "voice" && <Panel title="Voice AI assistant" subtitle="Review the transcript before sending. Singlish can also be typed.">                  <div className="bg-[#0D2218] text-white rounded-2xl p-3.5">
                     <div className="flex justify-between items-center mb-2">
                       <span className="text-xs font-bold flex items-center gap-1.5"><Mic className="w-3.5 h-3.5 text-[#FBC943]" /> {t("තුරුනෙට් වොයිස් පාලනය", "ThuruNet Voice")}</span>
+                      <select aria-label="Speech language" disabled={listening} className="text-black bg-white rounded-lg p-1" value={micLang} onChange={e=>setMicLang(e.target.value)}>
+                        <option value="">Auto · UI</option><option value="si-LK">සිංහල</option><option value="en-US">English</option>
+                      </select>
                       <button onClick={startMic} className={`px-3 py-1 rounded-full text-[11px] font-extrabold inline-flex items-center gap-1 ${listening ? "bg-red-500 animate-pulse" : "bg-[#FBC943] text-[#142921]"}`}>{listening ? <MicOff className="w-3 h-3" /> : <Mic className="w-3 h-3" />}{listening ? "..." : t("කතා කරන්න", "Speak")}</button>
                     </div>
                     <div className="flex gap-1.5">
-                      <input value={voiceTxt} onChange={(e) => setVoiceTxt(e.target.value)} onKeyDown={(e) => e.key === "Enter" && runVoice(voiceTxt)} placeholder={t("ෆෑන් ඔන් කරන්න","Turn on the fan")} className="flex-1 px-3 py-1.5 rounded-xl bg-white/10 text-xs outline-none" />
+                      <input value={voiceTxt} maxLength={500} disabled={listening} onChange={(e) => editVoice(e.target.value)} onKeyDown={(e) => e.key === "Enter" && runVoice(voiceTxt)} placeholder={t("ෆෑන් ඔන් කරන්න","Turn on the fan")} className="flex-1 px-3 py-1.5 rounded-xl bg-white/10 text-xs outline-none" />
                       <button onClick={() => runVoice(voiceTxt)} className="px-3 py-1.5 rounded-xl bg-[#2D6A4F]"><Send className="w-3.5 h-3.5" /></button>
                     </div>
-                    {voiceRes?.requires_confirmation && <button className="tn-button mt-2" onClick={confirmVoice}>Confirm hardware command</button>}
+                    <div className="flex flex-wrap gap-2 my-3">
+                      {["If temperature is above 30 turn fan on and below 25 turn fan off","Temperature eka 30ta wadi nam fan eka danna","උෂ්ණත්වය 30ට වැඩි නම් ෆෑන් එක දාන්න"].map((sample,i)=><button disabled={listening} className="text-xs underline" key={i} onClick={()=>editVoice(sample)}>{["English example","Singlish","සිංහල"][i]}</button>)}
+                    </div>
+                    {voiceRes?.owner===activeRef.current&&voiceRes?.drafts?.map(r=><p key={r.operator}>IF Temperature {r.operator} {r.threshold} °C → FAN {r.action}</p>)}
+                    {voiceRes?.owner===activeRef.current&&voiceRes?.drafts?.length>0&&<button className="tn-button mt-2" onClick={()=>setTab("blocks")}>{t("Block Studio වෙත යන්න","Review in Block Studio")}</button>}
+                    {voiceHistory.length>0&&<details className="text-xs py-2"><summary>Recent inputs · session only</summary>{voiceHistory.map((x,i)=><button className="block py-1" key={i} disabled={listening} onClick={()=>editVoice(x.text)}>{x.kind} · {x.text}</button>)}</details>}
+                    {voiceRes?.requires_confirmation && voiceRes.seq===voiceSeq.current && voiceRes.owner===activeRef.current && <button className="tn-button mt-2" onClick={confirmVoice}>Confirm hardware command</button>}
                     {voiceRes && <p className={`text-[11px] mt-1.5 ${voiceRes.ok ? "text-emerald-300" : "text-amber-300"}`}>{t(voiceRes.message_si, voiceRes.message_en)}</p>}
                   </div></Panel>}
-          {tab === "blocks" && <><Panel title="Block Studio" subtitle="Validated temperature/fan rules can execute when live hardware and Auto-Pilot are enabled. Other saved rules are advisory until commissioned."/><BlockCodingIDE greenhouse={gh} rules={rules} onRulesChanged={syncGh} liveTemp={tel?.temperature} lang={lang} t={t}/></>}
+          {tab === "blocks" && <><Panel title="Block Studio" subtitle="Validated temperature/fan rules can execute when live hardware and Auto-Pilot are enabled. Other saved rules are advisory until commissioned."/><BlockCodingIDE key={gh?.id} voiceDrafts={voiceRes?.owner===activeRef.current?voiceRes?.drafts:null} greenhouse={gh} rules={rules} onRulesChanged={syncGh} liveTemp={tel?.temperature} lang={lang} t={t}/></>}
           {["crop","growth","fertigation"].includes(tab) && <CropPanel gh={gh} plan={plan} mode={tab}/>}
           {["reports","inventory","trading"].includes(tab) && gh && <ReportsPanel key={gh.id+tab} gh={gh} initial={tab==="inventory"?"Inventory":tab==="trading"?"Trading & Finance":"Harvest"}/>}
           {tab === "twin" && <React.Suspense fallback={<p>Loading…</p>}><DigitalTwin key={gh?.id} gh={gh} plan={plan} t={t}/></React.Suspense>}

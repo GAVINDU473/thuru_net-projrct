@@ -14,7 +14,8 @@ const PRESETS = [
   { label_si: "අඩු ආලෝක ලයිට්", label_en: "Low-Light Boost", sensor: "Light", operator: "<", threshold: "15000", device: "Y3_AUX", action: "ON", color: "bg-purple-50 text-purple-800 border-purple-200" },
 ];
 
-export default function BlockCodingIDE({ greenhouse, rules, onRulesChanged, liveTemp, lang, t }) {
+export default function BlockCodingIDE({ voiceDrafts, greenhouse, rules, onRulesChanged, liveTemp, lang, t }) {
+  const [notice,notify]=useState("")
   const [mode, setMode] = useState("blocks");
   const [draft, setDraft] = useState({ sensor: "Temperature", operator: ">", threshold: "25", device: "Y0_FAN", action: "ON" });
   const [validation, setValidation] = useState(null);
@@ -41,6 +42,7 @@ export default function BlockCodingIDE({ greenhouse, rules, onRulesChanged, live
   const saveRule = async () => {
     if (!greenhouse) return;
     setBusy(true);
+    notify("")
     const res = await api.addRule(greenhouse.id, {
       source: "Block Studio",
       sensor: draft.sensor,
@@ -54,8 +56,9 @@ export default function BlockCodingIDE({ greenhouse, rules, onRulesChanged, live
     setBusy(false);
     if (res.ok) {
       setValidation(res.data.validation);
+      notify(t("නීතිය සුරැකිණි","Rule saved"))
       onRulesChanged();
-    }
+    } else notify(res.error||"Rule could not be saved")
   };
 
   const applyPreset = (p) => {
@@ -111,6 +114,12 @@ export default function BlockCodingIDE({ greenhouse, rules, onRulesChanged, live
 
   return (
     <div className="bg-white rounded-3xl p-5 sm:p-6 shadow-sm border border-[#E6ECE8]">
+      {voiceDrafts?.length>0&&<div className="mb-4 p-4 rounded-xl bg-emerald-50 text-emerald-950">
+        <strong>{t("හඬ නීති කෙටුම්පත්","Voice drafts")}</strong>
+        <p>{t("එක් නීතියක් තෝරා පරීක්ෂා කර වෙන වෙනම සුරකින්න.","Select a rule to replace the editor draft. Review and save each separately. Saved rules may run when Auto-Pilot is enabled.")}</p>
+        {voiceDrafts.map(r=><button key={r.operator} disabled={busy} className="tn-button mr-2 mt-2" onClick={()=>{notify("");setMode("blocks");setValidation(null);applyPreset({...r,threshold:String(r.threshold)})}}>Load · {r.operator} {r.threshold} °C → Fan {r.action}</button>)}
+      </div>}
+      {notice&&<p role="status">{notice}</p>}
       {/* Studio Header */}
       <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
         <div className="flex items-center gap-3">
