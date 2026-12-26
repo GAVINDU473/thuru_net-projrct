@@ -1,4 +1,4 @@
-import NetworkStudy from './NetworkStudy'
+import NetworkStudy from './NetworkStudy.jsx'
 import ModelComparison from './ModelComparison'
 import React,{useState} from 'react'
 import {LineChart,Line,XAxis,YAxis,Tooltip,Legend,ReferenceLine,CartesianGrid,ResponsiveContainer} from 'recharts'
