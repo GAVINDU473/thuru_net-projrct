@@ -8,7 +8,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Request, Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -691,6 +691,13 @@ def set_servo(gh_id: int, cmd: ServoReq, user=Depends(current_user)):
     sent = str(gh_id)==os.getenv("LIVE_GREENHOUSE_ID", "") and _write_servo(gh["plc_ip"], ang)
     if sent: manual_override_until[gh_id] = time.time() + 120
     return {"ok": sent, "message_si": f"Shade Net {ang}°" if sent else f"PLC සම්බන්ධ නැත ({gh['plc_ip']})", "message_en": f"Shade {ang}°" if sent else f"PLC Offline ({gh['plc_ip']})"}
+
+@app.post("/api/v1/greenhouses/{gh_id}/voice/transcribe")
+async def transcribe_voice(gh_id: int, request: Request, user=Depends(current_user)):
+    _owned_gh(gh_id, user["username"])
+    from .audio_transcript import receive
+    return await receive(request)
+
 
 @app.post("/api/v1/greenhouses/{gh_id}/voice")
 def voice(gh_id: int, req: VoiceReq, user=Depends(current_user)):
