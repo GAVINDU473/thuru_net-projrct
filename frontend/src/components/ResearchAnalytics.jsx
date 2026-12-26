@@ -1,3 +1,4 @@
+import ModelComparison from './ModelComparison'
 import React,{useState} from 'react'
 import {LineChart,Line,XAxis,YAxis,Tooltip,Legend,ReferenceLine,CartesianGrid,ResponsiveContainer} from 'recharts'
 import demo from './synthetic.csv?raw'
@@ -65,6 +66,7 @@ export default function ResearchAnalytics({t}){
       <tbody>{[base,model].map((s,i)=><tr key={i}><td>{i?'Linear trend':'Persistence'}</td><td>{s.mae.toFixed(3)}</td><td>{s.rmse.toFixed(3)}</td>{s.counts.map((v,j)=><td key={j}>{v}</td>)}</tr>)}</tbody></table>
       <p>Lower error is better. Overlapping forecasts are correlated. The demo limit is illustrative.</p>
     </section>
+    <ModelComparison t={t}/>
     {!!history.length&&<section><h3>Previous runs · cleared when leaving this tab</h3>{history.map((h,i)=><p key={i}>{h.source} · {h.limit} °C · {h.n} forecasts · Trend MAE {h.mae.toFixed(3)} °C</p>)}</section>}
   </div>
 }
