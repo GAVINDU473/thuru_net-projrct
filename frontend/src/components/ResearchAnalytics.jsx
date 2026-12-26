@@ -1,3 +1,4 @@
+import NetworkStudy from './NetworkStudy'
 import ModelComparison from './ModelComparison'
 import React,{useState} from 'react'
 import {LineChart,Line,XAxis,YAxis,Tooltip,Legend,ReferenceLine,CartesianGrid,ResponsiveContainer} from 'recharts'
@@ -5,7 +6,7 @@ import demo from './synthetic.csv?raw'
 import {evaluate} from './experiment.mjs'
 import './research.css'
 
-export default function ResearchAnalytics({t}){
+export default function ResearchAnalytics({t,ghId}){
   const [run,setRun]=useState(()=>({...evaluate(demo,30),source:'Synthetic demo'}))
   const [history,setHistory]=useState([])
   const [index,select]=useState(0)
@@ -67,6 +68,7 @@ export default function ResearchAnalytics({t}){
       <p>Lower error is better. Overlapping forecasts are correlated. The demo limit is illustrative.</p>
     </section>
     <ModelComparison t={t}/>
+    <NetworkStudy ghId={ghId} t={t}/>
     {!!history.length&&<section><h3>Previous runs · cleared when leaving this tab</h3>{history.map((h,i)=><p key={i}>{h.source} · {h.limit} °C · {h.n} forecasts · Trend MAE {h.mae.toFixed(3)} °C</p>)}</section>}
   </div>
 }
