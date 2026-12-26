@@ -14,6 +14,7 @@ import BlockCodingIDE from "./components/BlockCodingIDE";
 import VisionZonePanel from "./components/VisionZonePanel";
 import DiseaseMapPanel from "./components/DiseaseMapPanel";
 import { ReportsPanel, CropPanel, VisionSchedule, NetworkPanel, Panel } from "./components/PortalPages";
+const DigitalTwin = React.lazy(()=>import("./components/DigitalTwin"));
 const ResearchAnalytics = React.lazy(()=>import("./components/ResearchAnalytics"));
 import "./portal.css";
 import { WorkspaceNav, OverviewHero, DashboardOverview } from "./components/GreenishOverview";
@@ -376,6 +377,7 @@ export default function App() {
           {tab === "blocks" && <><Panel title="Block Studio" subtitle="Validated temperature/fan rules can execute when live hardware and Auto-Pilot are enabled. Other saved rules are advisory until commissioned."/><BlockCodingIDE greenhouse={gh} rules={rules} onRulesChanged={syncGh} liveTemp={tel?.temperature} lang={lang} t={t}/></>}
           {["crop","growth","fertigation"].includes(tab) && <CropPanel gh={gh} plan={plan} mode={tab}/>}
           {["reports","inventory","trading"].includes(tab) && gh && <ReportsPanel key={gh.id+tab} gh={gh} initial={tab==="inventory"?"Inventory":tab==="trading"?"Trading & Finance":"Harvest"}/>}
+          {tab === "twin" && <React.Suspense fallback={<p>Loading…</p>}><DigitalTwin key={gh?.id} gh={gh} plan={plan} t={t}/></React.Suspense>}
           {tab === "research" && <React.Suspense fallback={<p>Loading…</p>}><ResearchAnalytics key={gh?.id} t={t}/></React.Suspense>}
           {tab === "network" && <NetworkPanel gh={gh} tel={tel} towers={towers} user={user}/>}
           {tab === "settings" && <Panel title="Account & greenhouse settings" subtitle={user.full_name}><p>Username: {user.username}</p><p>Greenhouse: {gh?.name} · ID: {gh?.id}</p><p className="tn-muted">Hardware and camera assignment are controlled by the server configuration.</p><div className="tn-toolbar"><Preferences {...{lang,setLang,theme,changeTheme,t}}/><button onClick={()=>setModal(true)}>{t("හරිතාගාරයක් එක් කරන්න","Add greenhouse")}</button>{gh&&<button onClick={()=>deleteGh(gh.id)}>{t("හරිතාගාරය ඉවත් කරන්න","Remove greenhouse")}</button>}<button onClick={logout}>{t("ඉවත් වන්න","Sign out")}</button></div></Panel>}

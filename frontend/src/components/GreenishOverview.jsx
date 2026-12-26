@@ -9,7 +9,7 @@ export function WorkspaceNav({tab,setTab,t}) {
   const groups=[
     {id:'dashboard',label:t('දළ විශ්ලේෂණය','Dashboard'),icon:LayoutDashboard},
     {id:'analytics',label:t('විශ්ලේෂණ','Analytics'),icon:BarChart3},
-    {label:t('කළමනාකරණය','Management'),icon:Sliders,items:[['voice',t('හඬ පාලනය','Voice AI'),Mic],['blocks',t('බ්ලොක් කේතකරණය','Block Studio'),Sliders],['crop',t('බෝග තොරතුරු','Crop Intelligence'),Leaf],['growth',t('වගා ප්‍රගතිය','Growth Manager'),Calendar],['fertigation',t('පොහොර හා ජලය','Fertigation'),Droplets],['cameras',t('කැමරා','AI Vision'),Video],['disease',t('රෝග හඳුනාගැනීම','Disease AI'),Bug],['map',t('2D සිතියම','2D Map'),Map]]},
+    {label:t('කළමනාකරණය','Management'),icon:Sliders,items:[['twin',t('හරිතාගාර ආකෘතිය','Digital Twin'),Activity],['voice',t('හඬ පාලනය','Voice AI'),Mic],['blocks',t('බ්ලොක් කේතකරණය','Block Studio'),Sliders],['crop',t('බෝග තොරතුරු','Crop Intelligence'),Leaf],['growth',t('වගා ප්‍රගතිය','Growth Manager'),Calendar],['fertigation',t('පොහොර හා ජලය','Fertigation'),Droplets],['cameras',t('කැමරා','AI Vision'),Video],['disease',t('රෝග හඳුනාගැනීම','Disease AI'),Bug],['map',t('2D සිතියම','2D Map'),Map]]},
     {label:t('වාර්තා','Reports'),icon:ClipboardList,items:[['research',t('පර්යේෂණ විශ්ලේෂණ','Research Analytics'),Activity],['reports',t('වාර්තා මධ්‍යස්ථානය','Reports Centre'),ClipboardList],['inventory',t('තොග','Inventory'),Package],['trading',t('වෙළඳ හා මුදල්','Trading & Finance'),TrendingUp]]},
     {id:'history',label:t('කාර්ය ඉතිහාසය','Task History'),icon:Clock},
     {label:t('පද්ධතිය','System'),icon:Settings,items:[['network',t('ජාල පාලනය','Network Centre'),Wifi],['settings',t('සැකසුම්','Settings'),Settings]]},
