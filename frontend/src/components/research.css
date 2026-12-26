@@ -1,0 +1,22 @@
+.tn-lab{display:grid;gap:16px;grid-template-columns:minmax(0,1fr);color:#153e34}
+.tn-lab :is(header,section,article){background:#fff;border:1px solid #dbe7df;border-radius:18px;padding:20px;overflow-wrap:anywhere}
+.tn-lab header{background:#104537;color:white}
+.tn-lab small{letter-spacing:2px;color:#bcf2cc}
+.tn-lab :is(h2,b){font-size:clamp(20px,3vw,28px);display:block;font-weight:750}
+.tn-lab h3{font-size:17px;font-weight:700;margin-bottom:12px}
+.tn-lab p{margin-top:10px;font-size:14px}
+.tn-lab .lab-tools{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.tn-lab :is(input,select,button){background:white;color:#124234;border:1px solid #a7beb4;padding:8px;border-radius:10px;max-width:100%;width:auto}
+.tn-lab input[type=number]{width:90px}
+.tn-lab button{background:#12614e;color:white;cursor:pointer}
+.tn-lab button:hover{background:#103f36}
+.tn-lab strong{color:#a33a20}
+.tn-lab .lab-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px}
+.tn-lab section{overflow:auto}
+.tn-lab table{width:100%;text-align:left}
+.tn-lab :is(td,th){padding:9px;border-bottom:1px solid #dbe7df}
+@media print{
+ body:has(.tn-lab) :is(.gn-header,.lab-tools,.tn-credit){display:none!important}
+ .tn-lab section{break-inside:avoid;overflow:visible}
+ .tn-lab header{color:#153e34}
+}
