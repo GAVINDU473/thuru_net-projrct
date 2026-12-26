@@ -1,0 +1,8 @@
+SYNTHETIC ONLY | 5-minute horizon | limit 30 C
+12 sessions, 1320 overlapping forecasts per method
+Mean session MAE (C), lower is better
+Persistence 0.814
+Linear trend 0.686
+Trend minus persistence -0.128 C
+Exploratory paired session bootstrap 95% interval [-0.203, -0.052] C. Assumes independent sessions.
+No device actions. Forecasts do not measure cooling effectiveness.
