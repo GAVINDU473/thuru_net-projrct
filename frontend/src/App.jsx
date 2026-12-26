@@ -1,3 +1,4 @@
+import {followup} from './components/statusFollowup.mjs'
 import React, { useCallback, useEffect, useState, useRef } from "react";
 import {
   Leaf, LayoutDashboard, BarChart3, Sliders, ClipboardList, Plus, LogOut,
@@ -175,6 +176,7 @@ export default function App() {
     syncGh();
   };
 
+  const lastReading=useRef(null)
   const voiceSeq=useRef(0)
   const micRef=useRef(null)
   const [micLang,setMicLang]=useState("")
@@ -185,6 +187,7 @@ export default function App() {
     setVoiceRes(null)
   }
   useEffect(()=>{
+    lastReading.current=null
     setVoiceHistory([])
     setVoiceTxt("")
     setVoiceRes(null)
@@ -202,9 +205,17 @@ export default function App() {
     if(!gh||!txt.trim()||micRef.current)return
     const key=activeRef.current,seq=++voiceSeq.current
     setVoiceRes(null)
-    const res=await api.sendVoice(gh.id,txt.trim())
+    const previous=lastReading.current
+    const question=followup(txt,previous?.owner===key?previous.topic:null)
+    lastReading.current=null
+    if(!question){
+      setVoiceRes({ok:false,message_en:"Ask for a reading first.",message_si:"මුලින්ම සංවේදක අගයක් අහන්න."})
+      return
+    }
+    const res=await api.sendVoice(gh.id,question)
     if(key!==activeRef.current||seq!==voiceSeq.current)return
     const data=res.ok?res.data:{ok:false,message_si:res.error,message_en:res.error}
+    if(data.topic)lastReading.current={owner:key,topic:data.topic}
     setVoiceRes({...data,owner:key,seq})
     setVoiceHistory(h=>[{text:txt,kind:data.drafts?'Draft':data.requires_confirmation?'Review':data.ok?'Reply':'Unresolved'},...h].slice(0,8))
   }
@@ -419,9 +430,13 @@ export default function App() {
                     </div>
                     {voiceRes?.owner===activeRef.current&&voiceRes?.drafts?.map(r=><p key={r.operator}>IF Temperature {r.operator} {r.threshold} °C → FAN {r.action}</p>)}
                     {voiceRes?.owner===activeRef.current&&voiceRes?.drafts?.length>0&&<button className="tn-button mt-2" onClick={()=>setTab("blocks")}>{t("Block Studio වෙත යන්න","Review in Block Studio")}</button>}
+                    <div className="flex flex-wrap gap-2 py-2 text-xs">
+                      {["Temperature","Light level","Fan status","Water level"].map(q=><button key={q} disabled={listening} className="rounded-xl border px-3 py-2" onClick={()=>{editVoice(q);runVoice(q)}}>{q}</button>)}
+                      {voiceRes?.topic&&<button disabled={listening} className="rounded-xl border px-3 py-2" onClick={()=>{editVoice("Check again");runVoice("Check again")}}>{t("ආයෙත් බලන්න","Check again")}</button>}
+                    </div>
                     {voiceHistory.length>0&&<details className="text-xs py-2"><summary>Recent inputs · session only</summary>{voiceHistory.map((x,i)=><button className="block py-1" key={i} disabled={listening} onClick={()=>editVoice(x.text)}>{x.kind} · {x.text}</button>)}</details>}
                     {voiceRes?.requires_confirmation && voiceRes.seq===voiceSeq.current && voiceRes.owner===activeRef.current && <button className="tn-button mt-2" onClick={confirmVoice}>Confirm hardware command</button>}
-                    {voiceRes && <p className={`text-[11px] mt-1.5 ${voiceRes.ok ? "text-emerald-300" : "text-amber-300"}`}>{t(voiceRes.message_si, voiceRes.message_en)}</p>}
+                    {voiceRes && <p role="status" className={`text-sm mt-2 p-3 rounded-xl bg-white/10 ${voiceRes.ok ? "text-emerald-300" : "text-amber-300"}`}>{t(voiceRes.message_si, voiceRes.message_en)}</p>}
                   </div></Panel>}
           {tab === "blocks" && <><Panel title="Block Studio" subtitle="Validated temperature/fan rules can execute when live hardware and Auto-Pilot are enabled. Other saved rules are advisory until commissioned."/><BlockCodingIDE key={gh?.id} voiceDrafts={voiceRes?.owner===activeRef.current?voiceRes?.drafts:null} greenhouse={gh} rules={rules} onRulesChanged={syncGh} liveTemp={tel?.temperature} lang={lang} t={t}/></>}
           {["crop","growth","fertigation"].includes(tab) && <CropPanel gh={gh} plan={plan} mode={tab}/>}
