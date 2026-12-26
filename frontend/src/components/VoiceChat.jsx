@@ -3,7 +3,7 @@ import {Mic,MicOff,Send,Volume2,Leaf,Sun,Fan,Thermometer,Droplets} from 'lucide-
 import './voiceChat.css'
 
 const examples=['If temperature is above 30 turn fan on and below 25 turn fan off','Temperature eka 30ta wadi nam fan eka danna','උෂ්ණත්වය 30ට වැඩි නම් ෆෑන් එක දාන්න']
-export default function VoiceChat({gh,t,lang,online,history,reply,review,confirm,clear,blocks,txt,edit,run,listening,startMic,micLang,setMicLang}){
+export default function VoiceChat({gh,t,lang,online,history,reply,review,confirm,clear,blocks,txt,edit,run,listening,startMic,micLang,setMicLang,alternatives}){
  const log=useRef(null),speaker=useRef(null)
  const [reading,setReading]=useState(null)
  const [warning,warn]=useState('')
@@ -56,8 +56,8 @@ export default function VoiceChat({gh,t,lang,online,history,reply,review,confirm
    {reply?.topic&&<button disabled={disabled} onClick={()=>run('Check again')}>{t('ආයෙත් බලන්න','Check again')}</button>}
   </div>
   <div className="vc-compose">
-   <select disabled={disabled} aria-label="Speech language" value={micLang} onChange={e=>setMicLang(e.target.value)}>
-    <option value="">Auto · UI</option><option value="si-LK">සිංහල</option><option value="en-US">English</option>
+   <select disabled={disabled} aria-label="Speech language" value={micLang} onChange={e=>{stop();edit("");setMicLang(e.target.value)}}>
+    <option value="si-LK">Mic · සිංහල (LK)</option><option value="en-US">Mic · English (US)</option>
    </select>
    <button disabled={reply?.pending} onClick={()=>{stop();startMic()}} className="vc-mic">{listening?<MicOff size={17}/>:<Mic size={17}/>}
     {listening?t('නවත්වන්න','Stop'):t('කියන්න','Speak')}</button>
@@ -65,6 +65,10 @@ export default function VoiceChat({gh,t,lang,online,history,reply,review,confirm
     onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing)run(txt)}} placeholder={t('ඔබේ ප්‍රශ්නය ලියන්න','Type or review your transcript…')}/>
    <button className="vc-send" disabled={disabled||!txt.trim()} aria-label="Send" onClick={()=>run(txt)}><Send size={18}/></button>
   </div>
+  {!!alternatives.length&&<div className="vc-controls">
+   <small>{t("වෙනත් යෝජනා","Other transcripts")}</small>
+   {alternatives.map(text=><button key={text} disabled={disabled} onClick={()=>edit(text)}>{text}</button>)}
+  </div>}
   {listening&&<div className="vc-wave" role="status">{t('සවන් දෙමින්','Listening')}{Array.from({length:12},(_,i)=><i key={i} style={{animationDelay:-i*.17+'s'}}/>)}</div>}
   <div className="vc-controls"><small>{t('උදාහරණ','Try a draft')}</small>
    {examples.map((s,i)=><button key={s} disabled={disabled} onClick={()=>edit(s)}>{['English','Singlish','සිංහල'][i]}</button>)}

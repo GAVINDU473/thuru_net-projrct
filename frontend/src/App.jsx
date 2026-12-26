@@ -1,3 +1,4 @@
+import {micLocale,speechChoices} from "./components/speechInput.mjs"
 import VoiceChat from "./components/VoiceChat.jsx"
 import {activeReview,appendTurn} from "./components/voiceThread.mjs"
 import {followup} from './components/statusFollowup.mjs'
@@ -181,15 +182,22 @@ export default function App() {
   const lastReading=useRef(null)
   const voiceSeq=useRef(0)
   const micRef=useRef(null)
-  const [micLang,setMicLang]=useState("")
+  const [micLang,setMicLang]=useState(()=>micLocale(localStorage.getItem("tn_mic_locale")))
+  const [alternatives,setAlternatives]=useState([])
+  useEffect(()=>{
+    localStorage.setItem("tn_mic_locale",micLang)
+    setAlternatives([])
+  },[micLang])
   const [voiceHistory,setVoiceHistory]=useState([])
   const editVoice=value=>{
     voiceSeq.current++
+    setAlternatives([])
     setVoiceTxt(value)
     setVoiceRes(null)
   }
   useEffect(()=>{
     lastReading.current=null
+    setAlternatives([])
     setVoiceHistory([])
     setVoiceTxt("")
     setVoiceRes(null)
@@ -208,6 +216,7 @@ export default function App() {
     if(!gh||!txt.trim()||micRef.current)return
     const key=activeRef.current,seq=++voiceSeq.current
     setVoiceRes(null)
+    setAlternatives([])
     const previous=lastReading.current
     const question=followup(txt,previous?.owner===key?previous.topic:null)
     lastReading.current=null
@@ -243,8 +252,16 @@ export default function App() {
     try{
       const rec=new SR()
       micRef.current=rec
-      rec.lang=micLang||(lang==="en"?"en-US":"si-LK")
-      rec.onresult=e=>{if(micRef.current===rec)editVoice(e.results[0][0].transcript)}
+      rec.lang=micLang
+      rec.maxAlternatives=3
+      rec.interimResults=false
+      rec.onresult=e=>{
+        if(micRef.current!==rec)return
+        const [first,...choices]=speechChoices(e.results[e.resultIndex??0])
+        if(!first){fail();return}
+        editVoice(first)
+        setAlternatives(choices)
+      }
       rec.onerror=()=>{if(micRef.current===rec)fail()}
       rec.onend=()=>{if(micRef.current===rec){micRef.current=null;setListening(false)}}
       rec.start()
@@ -419,7 +436,7 @@ export default function App() {
             </>
           )}
 
-          {tab === "voice" && <VoiceChat key={activeRef.current} {...{gh,t,lang,online,listening,startMic,micLang,setMicLang}}
+          {tab === "voice" && <VoiceChat key={activeRef.current} {...{gh,t,lang,online,listening,startMic,micLang,setMicLang,alternatives}}
             history={voiceHistory.filter(x=>x.owner===activeRef.current)}
             reply={!voiceRes?.owner||voiceRes.owner===activeRef.current?voiceRes:null}
             review={activeReview(voiceRes,activeRef.current,voiceSeq.current)}
