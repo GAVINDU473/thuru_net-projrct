@@ -1,3 +1,4 @@
+import GeminiMic from './GeminiMic.jsx'
 import React,{useEffect,useRef,useState} from 'react'
 import {Mic,MicOff,Send,Volume2,Leaf,Sun,Fan,Thermometer,Droplets} from 'lucide-react'
 import './voiceChat.css'
@@ -8,7 +9,8 @@ export default function VoiceChat({gh,t,lang,online,history,reply,review,confirm
  const [reading,setReading]=useState(null)
  const [warning,warn]=useState('')
  const synth=window.speechSynthesis
- const disabled=listening||reply?.pending
+ const [cloudBusy,setCloudBusy]=useState(false)
+ const disabled=cloudBusy||listening||reply?.pending
  useEffect(()=>{if(log.current)log.current.scrollTop=log.current.scrollHeight},[history,reply])
  useEffect(()=>()=>{if(speaker.current){speaker.current=null;synth?.cancel()}},[synth])
  function stop(){
@@ -29,7 +31,7 @@ export default function VoiceChat({gh,t,lang,online,history,reply,review,confirm
  return <div className="vchat">
   <header><Leaf size={25}/><div><strong>ThuruNet Voice</strong><small>{gh?.name} · {gh?.crop}</small></div>
    <span>{online?'● PLC online':'○ PLC offline'}</span>
-   <button disabled={listening} onClick={()=>{stop();clear()}}>{t('මකන්න','Clear chat')}</button>
+   <button disabled={disabled} onClick={()=>{stop();clear()}}>{t('මකන්න','Clear chat')}</button>
   </header>
   <div ref={log} className="vc-log" role="log" aria-live="polite">
    {!history.length&&<div className="vc-empty"><Leaf size={34}/><h2>{t('අද මොනවාද බලමු?','What would you like to check?')}</h2>
@@ -55,11 +57,12 @@ export default function VoiceChat({gh,t,lang,online,history,reply,review,confirm
     <button key={q} disabled={disabled} onClick={()=>run(q)}><Icon size={16}/>{t(si,q)}</button>)}
    {reply?.topic&&<button disabled={disabled} onClick={()=>run('Check again')}>{t('ආයෙත් බලන්න','Check again')}</button>}
   </div>
+  <GeminiMic ghId={gh?.id} blocked={listening||reply?.pending||review} busy={setCloudBusy} prepare={stop} edit={edit} t={t}/>
   <div className="vc-compose">
    <select disabled={disabled} aria-label="Speech language" value={micLang} onChange={e=>{stop();edit("");setMicLang(e.target.value)}}>
     <option value="si-LK">Mic · සිංහල (LK)</option><option value="en-US">Mic · English (US)</option>
    </select>
-   <button disabled={reply?.pending} onClick={()=>{stop();startMic()}} className="vc-mic">{listening?<MicOff size={17}/>:<Mic size={17}/>}
+   <button disabled={cloudBusy||reply?.pending} onClick={()=>{stop();startMic()}} className="vc-mic">{listening?<MicOff size={17}/>:<Mic size={17}/>}
     {listening?t('නවත්වන්න','Stop'):t('කියන්න','Speak')}</button>
    <input aria-label="Transcript" maxLength={500} disabled={disabled} value={txt} onChange={e=>edit(e.target.value)}
     onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing)run(txt)}} placeholder={t('ඔබේ ප්‍රශ්නය ලියන්න','Type or review your transcript…')}/>
