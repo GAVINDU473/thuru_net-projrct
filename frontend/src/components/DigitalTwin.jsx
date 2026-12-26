@@ -1,3 +1,4 @@
+import DecisionPanel from './DecisionPanel'
 import React,{useState} from 'react'
 import {LineChart,Line,XAxis,YAxis,Tooltip,Legend,ReferenceLine,ResponsiveContainer,CartesianGrid} from 'recharts'
 import {defaults,simulate} from './twin.mjs'
@@ -47,6 +48,7 @@ export default function DigitalTwin({gh,plan,t}){
     {known?<button onClick={()=>set({...p,limit:ref})}>Use crop estimate · {ref} °C</button>:<small>{t('වගා සීමාව අතින් සකසන්න','Manual limit · no matching crop estimate')}</small>}
    </section>
   </div>
+  <DecisionPanel {...{p,h,set,t}}/>
   <section><h3>{t('උෂ්ණත්ව වෙනස','Air temperature')} · °C</h3>
    <ResponsiveContainer width="100%" height={270}>
     <LineChart data={rows} margin={{top:16,right:20}}>
