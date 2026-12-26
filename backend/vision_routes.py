@@ -96,7 +96,7 @@ def latest_for(greenhouse_id):
     return out
 
 def owned_vision(gh_id, authorization):
-    from main import current_user, _owned_gh
+    from .main import current_user, _owned_gh
     if not gh_id: raise HTTPException(400,"Greenhouse required")
     return _owned_gh(gh_id,current_user(authorization)["username"])
 
