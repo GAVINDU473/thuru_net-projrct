@@ -698,14 +698,15 @@ def voice(gh_id: int, req: VoiceReq, user=Depends(current_user)):
     if not t or len(t)>500: raise HTTPException(400, "Invalid command")
     from .voice_intent import parse
     intent = parse(t)
+    from .voice_status import topic, reply
+    field = topic(t, intent["kind"])
+    if field:
+        assigned = bool(LIVE_HARDWARE and str(gh_id)==str(NETWORK.greenhouse_id) and gh["plc_ip"]==ALLOWED_PLC_IP)
+        return reply(gh["name"], field, read_plc(gh["plc_ip"]) if assigned else {}, assigned)
     if intent["kind"] == "draft":
         return {"ok": True, "drafts": intent["rules"], "message_en": "Draft only. Review and save each rule in Block Studio.", "message_si": "කෙටුම්පතක් පමණි. Block Studio තුළ එක් එක් නීතිය පරීක්ෂා කර සුරකින්න."}
     if intent["kind"] == "clarify":
         return {"ok": False, "message_en": "No action. Specify one device and ON/OFF or a clear fan temperature rule. Timers are unsupported.", "message_si": "කිසිවක් කළේ නැත. උපාංගය සහ ON/OFF හෝ පංකා උෂ්ණත්ව නීතිය පැහැදිලි කරන්න."}
-    if intent["kind"] == "status":
-        st = read_plc(gh["plc_ip"] if str(gh_id)==os.getenv("LIVE_GREENHOUSE_ID", "") else "unassigned")
-        msg = f"{gh['name']}: PLC {'online' if st['online'] else 'offline'}; temperature {st['temperature'] if st['temperature'] is not None else 'not connected'}; moisture {st['water_level'] if st['water_level'] is not None else 'not connected'}."
-        return {"ok": True, "message_en": msg, "message_si": msg}
     if intent["kind"] == "confirm":
         ch, on = intent["channel"], intent["state"]
         return {"ok": True,"requires_confirmation":True,"channel":ch,"state":on,"message_en":f"Confirm {CH_NAME[ch]} {'ON' if on else 'OFF'}", "message_si":f"{CH_NAME[ch]} {'ON' if on else 'OFF'} තහවුරු කරන්න"}
