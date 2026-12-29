@@ -6,7 +6,7 @@ root=Path(__file__).resolve().parents[1]
 files=['EXPO_GUIDE.md','deploy/observe.py','RESEARCH_RELEASE.md','deploy/requirements.txt','deploy/local.py','deploy/backup.py',
        'START_RESEARCH.bat','SETUP_RESEARCH.bat','BACKUP_RESEARCH.bat','frontend/dist/index.html','frontend/dist/favicon.svg']
 files.extend('firmware/ExpoNode/'+f for f in ['platformio.ini','src/main.cpp','src/RegisterMap.h','src/site.example.h','native/bridge.cpp'])
-for name in '__init__ main expo network_controller voice_intent voice_status audio_transcript disease_detector vision_routes vision_scheduler portal_reports'.split():
+for name in '__init__ main growing_notes expo network_controller voice_intent voice_status audio_transcript disease_detector vision_routes vision_scheduler portal_reports'.split():
     files.append('backend/'+name+'.py')
 for asset in sorted((root/'frontend/dist/assets').iterdir()):
     if asset.suffix in ('.css','.js'):

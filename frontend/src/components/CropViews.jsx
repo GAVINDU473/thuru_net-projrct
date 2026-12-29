@@ -1,3 +1,4 @@
+import GrowingNotes from './GrowingNotes.jsx'
 import PlantPlan,{stageNames} from './PlantPlan.jsx'
 import React,{useEffect,useState} from 'react'
 import {Leaf,CalendarDays,Droplets,Sun,Thermometer,Download} from 'lucide-react'
@@ -128,6 +129,7 @@ export default function CropViews({gh,tel,mode,user,t}){
  const ready=gh&&(mode==='growth'||(plan?.profile_verified&&plan[mode==='crop'?'climate':'fertigation']))
  return <div className={'crop-view cv-'+mode}><Panel title={<span className="cv-title"><Icon size={24}/>{title}</span>} subtitle={gh&&gh.name+' · '+gh.crop}>
   {gh&&<PlantPlan {...{gh,plan,mode,t}}/>}
+  {gh&&<GrowingNotes {...{gh,user,mode,t}}/>}
   {mode==='fertigation'&&plan?.growth_day>plan?.cycle_days?null:ready?<Page {...{gh,user,t,plan}} tel={current}/>:gh?null:<p>{t('හරිතාගාරයක් තෝරන්න.','Select a greenhouse.')}</p>}
  </Panel></div>
 }

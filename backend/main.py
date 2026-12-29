@@ -744,3 +744,30 @@ def tasks(greenhouse_id: Optional[int] = None, limit: int = 40, user=Depends(cur
 
 from backend.portal_reports import install_reports
 install_reports(app, _db, _owned_gh, current_user, get_crop_plan, compute_yield_forecast, _fetch_enriched_rules)
+
+
+class GrowingNotesRequest(BaseModel):
+    botanical: str = Field(default="", max_length=160)
+    language: str = "en"
+
+
+@app.post("/api/v1/greenhouses/{gh_id}/growing-notes")
+async def growing_notes(gh_id: int, req: GrowingNotesRequest, user=Depends(current_user)):
+    import httpx
+    from backend.growing_notes import prompt, parse_notes
+    gh = _owned_gh(gh_id, user["username"])
+    key = os.getenv("TN_PLAN_KEY", os.getenv("GEMINI_API_KEY", "")).strip()
+    model = os.getenv("GEMINI_MODEL", "").strip().removeprefix("models/")
+    if not key or not re.fullmatch(r"gemini-[a-zA-Z0-9._-]+", model):
+        raise HTTPException(503, "Crop drafts need a configured Gemini key and model.")
+    body = {"contents": [{"parts": [{"text": prompt(gh["crop"], req.botanical, req.language)}]}],
+            "generationConfig": {"responseMimeType": "application/json"}}
+    try:
+        async with httpx.AsyncClient(timeout=30) as client:
+            result = await client.post(
+                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                headers={"x-goog-api-key": key}, json=body)
+            result.raise_for_status()
+            return {"notes": parse_notes(result.json())}
+    except (httpx.HTTPError, ValueError, TypeError, KeyError, IndexError, AttributeError):
+        raise HTTPException(502, "No usable draft returned.") from None

@@ -9,7 +9,7 @@ WEB = ROOT / 'frontend' / 'dist'
 sys.path.insert(0, str(ROOT))
 
 
-def create(data, audio=False):
+def create(data, audio=False, plans=False):
     from dotenv import dotenv_values
     from fastapi.responses import FileResponse
     from fastapi.staticfiles import StaticFiles
@@ -18,7 +18,7 @@ def create(data, audio=False):
         raise SystemExit('Missing UI. Build with VITE_API_BASE_URL=same-origin first.')
     data.mkdir(parents=True, exist_ok=True)
     os.chdir(data)
-    config = dotenv_values(ROOT / '.env', interpolate=False) if audio else {}
+    config = dotenv_values(ROOT / '.env', interpolate=False) if audio or plans else {}
     key = (os.getenv('GEMINI_API_KEY') or config.get('GEMINI_API_KEY') or '') if audio else ''
     model = os.getenv('GEMINI_MODEL') or config.get('GEMINI_MODEL') or ''
     os.environ.update(PYTHON_DOTENV_DISABLED='1', LIVE_HARDWARE='false',
@@ -26,7 +26,7 @@ def create(data, audio=False):
         ENABLE_LOCAL_CNN='false', LIVE_GREENHOUSE_ID='', VISION_GREENHOUSE_ID='',
         VISION_SCHEDULER_ENABLED='false', CORS_ORIGINS='', PLC_PORT='502',
         PLC_DEVICE_ID='0', PLC_IP='127.0.0.1', PLC_BACKUP_IP='',
-        GEMINI_API_KEY='', GEMINI_MODEL=model, TN_AUDIO_KEY=key, APP_SECRET_KEY='')
+        GEMINI_API_KEY='', GEMINI_MODEL=model, TN_AUDIO_KEY=key, TN_PLAN_KEY=(os.getenv('GEMINI_API_KEY') or config.get('GEMINI_API_KEY') or '') if plans else '', APP_SECRET_KEY='')
     from backend import main
     if main.LIVE_HARDWARE or main.ENABLED_CHANNELS or main.ENABLE_SERVO:
         raise RuntimeError('Unexpected physical controller configuration')
@@ -87,6 +87,7 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser()
     parser.add_argument('--smoke', action='store_true')
     parser.add_argument('--audio', action='store_true')
+    parser.add_argument('--plans', action='store_true')
     parser.add_argument('--port', type=int, default=8767)
     args=parser.parse_args()
     if args.smoke:
@@ -98,4 +99,4 @@ if __name__=='__main__':
     else:
         import uvicorn
         data=Path(os.environ.get('LOCALAPPDATA',Path.home()/'.local/share'))/'ThuruNetResearch'
-        uvicorn.run(create(data,args.audio),host='127.0.0.1',port=args.port)
+        uvicorn.run(create(data,args.audio,args.plans),host='127.0.0.1',port=args.port)
