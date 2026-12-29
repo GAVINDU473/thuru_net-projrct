@@ -215,9 +215,16 @@ def get_crop_plan(
         except Exception:
             pass
 
-    stage, mult, ec_m = (
-        ("Seedling", 0.55, 0.70) if day <= p["cycle"]*0.16 else ("Vegetative", 1.0, 1.0) if day <= p["cycle"]*0.50 else ("Flowering / Fruiting", 1.25, 1.15) if day <= p["cycle"]*0.83 else ("Harvest / Flush", 0.65, 0.75)
-    )
+    # Share the stage model between today's calculation and the planning view.
+    stages = [("Seedling", .16, .55, .70), ("Vegetative", .50, 1., 1.),
+              ("Flowering / Fruiting", .83, 1.25, 1.15), ("Harvest / Flush", 1., .65, .75)]
+    stage, _, mult, ec_m = next((x for x in stages if day <= p["cycle"] * x[1]), stages[-1])
+    reference = [{
+        "end": int(p["cycle"] * fraction),
+        "water_l": round(plants * .45 * factor, 1),
+        "feed_g": round((p["gw"] / 7.) * plants * factor, 1),
+        "ec": round(p["ec"] * ec_factor, 2),
+    } for _, fraction, factor, ec_factor in stages] if key else []
     doses = p["doses"]
     note_si = "සෙන්සර් සම්බන්ධ නැති නිසා සම්මත පොහොර වාර ගණන ගණනය කර ඇත."
     note_en = "Using baseline dosing schedule (live sensors not connected)."
@@ -247,7 +254,7 @@ def get_crop_plan(
     dose_hours = {1: [8], 2: [8, 16], 3: [7, 12, 17], 4: [7, 11, 15, 18], 5: [7, 10, 13, 16, 18]}.get(min(5, max(1, doses)), [7, 12, 17])
     daily_l = round(plants * 0.45 * mult * (1.15 if (live_t and live_t > 29) else 1.0), 1)
     return {
-        "profile_verified": key is not None, "profile_note": "Built-in reference estimates; validate locally before enabling automatic control" if key else "Unverified custom crop: generic reference only; automation disabled",
+        "stage_reference": reference, "profile_verified": key is not None, "profile_note": "Built-in reference estimates; validate locally before enabling automatic control" if key else "Unverified custom crop: generic reference only; automation disabled",
         "crop": key or crop, "category": p["cat"], "emulated_country": p["best"],
         "growth_stage": stage, "growth_day": day, "cycle_days": p["cycle"],
         "yield_per_plant": p["ypp"], "yield_unit": p["yunit"], "engine": eng,

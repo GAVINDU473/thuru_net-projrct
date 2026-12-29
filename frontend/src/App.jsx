@@ -28,6 +28,16 @@ import "./greenish.css";
 import { CropPicker, LayoutEditor, Credit } from "./components/WorkspaceSetup";
 import "./workspace-setup.css";
 
+import {cycleDate} from './components/cropViewData.mjs'
+function PlanPreview({crops,newGh,t}){
+ const key=newGh.crop.trim().toLowerCase()
+ const aliases=new Map([['tomato','Cherry Tomato'],['bean','Beans'],['beens','Beans'],['cucumber','Salad Cucumber'],['chilli','Scotch Bonnet']])
+ const profile=crops.find(c=>c.name.toLowerCase()===(aliases.get(key)||key).toLowerCase())
+ if(!key)return null
+ return <div className="tn-muted" aria-live="polite">{profile?
+  <>{t('ස්වයංක්‍රීය සැලැස්ම','Auto plan')} · {profile.name} · {profile.cycle_days} {t('දින','days')} · {t('චක්‍ර අවසානය','Estimated end')} {cycleDate(newGh.planted_date,profile.cycle_days)||'—'} · {newGh.plant_count} {t('පැළ','plants')}</>:
+  t('නිරීක්ෂණ සැලැස්ම පමණි. පොහොර ප්‍රමාණ ඇතුළත් නැත.','Observation plan only. No automatic feeding targets.')}</div>
+}
 const todayISO = () => new Date().toLocaleDateString("en-CA");
 const daysSince = (isoDate) => {
   if (!isoDate) return 1;
@@ -322,7 +332,7 @@ export default function App() {
             {setupErr&&<p className="tn-error">{setupErr}</p>}
             <label>{t("වගා දිනය","Growth day")}<input type="number" min="1" max="36500" value={daysSince(newGh.planted_date)} onChange={e=>{let d=new Date();d.setDate(d.getDate()-Math.max(0,Number(e.target.value)-1));setNewGh({...newGh,planted_date:d.toLocaleDateString("en-CA")})}}/></label>
             <div className="grid grid-cols-2 gap-3">
-              <CropPicker crops={crops} value={newGh.crop} onChange={crop=>setNewGh(old=>({...old,crop}))} t={t}/>
+              <CropPicker crops={crops} value={newGh.crop} onChange={crop=>setNewGh(old=>({...old,crop}))} t={t}/><PlanPreview {...{crops,newGh,t}}/>
               <div><label className="font-bold block mb-1 flex items-center gap-1"><Calendar className="w-3.5 h-3.5 text-[#2D6A4F]" /> {t("සිටුවූ දිනය","Planting date")}</label><input type="date" max={todayISO()} required value={newGh.planted_date} onChange={(e) => setNewGh({ ...newGh, planted_date: e.target.value })} className="w-full px-3.5 py-2.5 rounded-xl bg-[#F3F6F4] border font-semibold" /></div>
             </div>
             <div className="grid grid-cols-2 gap-3">
@@ -363,7 +373,7 @@ export default function App() {
             {tab==="expo"?<button className="gn-add" onClick={()=>setTab("dashboard")}>← Full workspace</button>:<WorkspaceNav {...{tab,setTab,t}}/>}
             <div className="gn-top-actions"><Preferences {...{lang,setLang,theme,changeTheme,t}} inverse/><button className="gn-profile" onClick={()=>setTab("settings")} title={user.full_name||user.username} aria-label={t("ගිණුම","Account settings")}>{(user.full_name||user.username||"U").slice(0,1).toUpperCase()}</button><button className="gn-signout" onClick={logout} aria-label={t("ඉවත් වන්න","Sign out")} title={t("ඉවත් වන්න","Sign out")}><LogOut size={17}/></button></div>
           </div>
-          <div className="gn-workspace"><label className="gn-gh-picker"><span>{t("හරිතාගාරය","Greenhouse")}</span><select aria-label={t("හරිතාගාරය තෝරන්න","Select greenhouse")} value={gh?.id??""} onChange={e=>{setTel(null);setHist([]);setRules([]);setTasks([]);setTowers([]);setDiseaseAlerts([]);setVoiceRes(null);setGhId(Number(e.target.value));setTab("dashboard")}}>{ghs.map(g=><option key={g.id} value={g.id}>{g.name} · {g.crop}</option>)}</select></label><button className="gn-add" onClick={()=>setModal(true)}><Plus size={16}/>{t("එක් කරන්න","Add")}</button>{tab!=="expo"&&<button className="gn-add" onClick={()=>setTab("expo")}>ICT Expo</button>}<span className="gn-connection"><span className={`gn-dot ${online?"on":""}`}/>{online?t("PLC සම්බන්ධයි","PLC online"):t("PLC සම්බන්ධ නැත","PLC offline")}</span></div>
+          <div className="gn-workspace"><label className="gn-gh-picker"><span>{t("හරිතාගාරය","Greenhouse")}</span><select aria-label={t("හරිතාගාරය තෝරන්න","Select greenhouse")} value={gh?.id??""} onChange={e=>{setTel(null);setHist([]);setRules([]);setTasks([]);setTowers([]);setDiseaseAlerts([]);setVoiceRes(null);setGhId(Number(e.target.value));if(!["crop","growth","fertigation"].includes(tab))setTab("dashboard")}}>{ghs.map(g=><option key={g.id} value={g.id}>{g.name} · {g.crop}</option>)}</select></label><button className="gn-add" onClick={()=>setModal(true)}><Plus size={16}/>{t("එක් කරන්න","Add")}</button>{tab!=="expo"&&<button className="gn-add" onClick={()=>setTab("expo")}>ICT Expo</button>}<span className="gn-connection"><span className={`gn-dot ${online?"on":""}`}/>{online?t("PLC සම්බන්ධයි","PLC online"):t("PLC සම්බන්ධ නැත","PLC offline")}</span></div>
           {tab === "dashboard" && <OverviewHero {...{gh,plan,tel,online,t}}/>}
         </header>
 
@@ -500,7 +510,7 @@ export default function App() {
             <h3 className="text-base font-extrabold">{t("නව හරිතාගාරයක් එක් කරන්න", "Add Greenhouse")}</h3>
             <input required value={newGh.name} onChange={(e) => setNewGh({ ...newGh, name: e.target.value })} placeholder={t("හරිතාගාරයේ නම","Greenhouse Name")} className="w-full px-3.5 py-2.5 rounded-xl bg-[#F3F6F4] border" />
             <div className="grid grid-cols-2 gap-2">
-              <CropPicker crops={crops} value={newGh.crop} onChange={crop=>setNewGh(old=>({...old,crop}))} t={t}/>
+              <CropPicker crops={crops} value={newGh.crop} onChange={crop=>setNewGh(old=>({...old,crop}))} t={t}/><PlanPreview {...{crops,newGh,t}}/>
               <div><label className="font-bold text-[11px] block mb-1">{t("සිටුවූ දිනය", "Planted")} (D{daysSince(newGh.planted_date)})</label><input type="date" max={todayISO()} required value={newGh.planted_date} onChange={(e) => setNewGh({ ...newGh, planted_date: e.target.value })} className="w-full px-3 py-2 rounded-xl bg-[#F3F6F4] border" /></div>
             </div>
             <div className="grid grid-cols-2 gap-2">

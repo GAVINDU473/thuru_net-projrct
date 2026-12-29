@@ -36,3 +36,23 @@ export function csvText(rows){
  }
  return '\ufeff'+rows.map(row=>row.map(cell).join(',')).join('\r\n')
 }
+
+export function planRows(gh,plan){
+ if(!plan?.profile_verified||!gh.planted_date||!Number.isInteger(plan.cycle_days)||plan.cycle_days<4)return []
+ return phases(plan.cycle_days,plan.growth_day).map(p=>{
+  const r=plan.stage_reference?.[p.i]
+  const valid=r?.end===p.end&&[r.water_l,r.feed_g,r.ec].every(x=>Number.isFinite(x)&&x>=0)
+  return {...p,from:cycleDate(gh.planted_date,p.start),to:cycleDate(gh.planted_date,p.end),amounts:valid?r:null}
+ })
+}
+export function cropFocus(name,category,t){
+ const key=name.trim().toLowerCase()
+ if(['marigold','merry gold','mary gold','marigolds','දාස්පෙතියා'].includes(key))return 'marigold'
+ if(category==='Flower')return t('මල් පොහොට්ටු හා විවෘත මල්','buds and open blooms')
+ if(category==='Leafy')return t('පත්‍ර ගණන හා පත්‍ර ප්‍රමාණය','leaf count and leaf size')
+ if(key==='beans')return t('මල් සහ කරල්','flowers and pods')
+ if(key==='saffron')return t('මල් හා කලංක','flowers and stigmas')
+ if(key==='strawberry')return t('මල් සහ ඉදුණු ගෙඩි','blossoms and ripe berries')
+ if(['Vegetable','Fruit','Spice'].includes(category))return t('මල් සහ හටගත් ගෙඩි','flowers and fruit set')
+ return t('නව වර්ධනය','new growth')
+}

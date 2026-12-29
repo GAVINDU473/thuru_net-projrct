@@ -1,3 +1,4 @@
+import PlantPlan,{stageNames} from './PlantPlan.jsx'
 import React,{useEffect,useState} from 'react'
 import {Leaf,CalendarDays,Droplets,Sun,Thermometer,Download} from 'lucide-react'
 import {Panel,Metric} from './PortalPages.jsx'
@@ -60,7 +61,7 @@ function Growth({gh,plan,tel,t,user}){
  const cycle=plan?.profile_verified?plan.cycle_days:null
  const end=cycleDate(gh.planted_date,cycle)
  const forecast=tel?.yield_forecast
- const names=[t('පැළ අවධිය','Seedling'),t('වර්ධනය','Vegetative'),t('මල් හා ගෙඩි','Flowering / Fruiting'),t('අස්වැන්න','Harvest / Flush')]
+ const names=stageNames(plan||{},t)
  return <>
   <div className="tn-kpis">
    <Metric title={t('රෝපණ දිනය','Planted')} value={gh.planted_date}/>
@@ -126,6 +127,7 @@ export default function CropViews({gh,tel,mode,user,t}){
  }[mode]
  const ready=gh&&(mode==='growth'||(plan?.profile_verified&&plan[mode==='crop'?'climate':'fertigation']))
  return <div className={'crop-view cv-'+mode}><Panel title={<span className="cv-title"><Icon size={24}/>{title}</span>} subtitle={gh&&gh.name+' · '+gh.crop}>
-  {ready?<Page {...{gh,user,t,plan}} tel={current}/>:<p>{gh?t('තහවුරු කළ බෝග සැලැස්මක් නැත.','No matched crop profile. Generic targets are hidden.'):t('හරිතාගාරයක් තෝරන්න.','Select a greenhouse.')}</p>}
+  {gh&&<PlantPlan {...{gh,plan,mode,t}}/>}
+  {mode==='fertigation'&&plan?.growth_day>plan?.cycle_days?null:ready?<Page {...{gh,user,t,plan}} tel={current}/>:gh?null:<p>{t('හරිතාගාරයක් තෝරන්න.','Select a greenhouse.')}</p>}
  </Panel></div>
 }

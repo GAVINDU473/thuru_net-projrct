@@ -29,3 +29,21 @@ test('notes isolated by account and greenhouse',()=>{
  assert.notEqual(scope('a',{id:1},'notes'),scope('a',{id:2},'notes'))
 })
 test('quote and protect CSV text',()=>assert.ok(csvText([[' =1,"trial"']]).includes('"\' =1,""trial"""')))
+import {planRows,cropFocus} from './cropViewData.mjs'
+test('plans change with planting date and stage, no custom target leakage',()=>{
+ const gh={planted_date:'2026-12-31'}
+ const p={profile_verified:true,growth_day:15,cycle_days:90,stage_reference:[{end:14,water_l:5,feed_g:2,ec:1}]}
+ const rows=planRows(gh,p)
+ assert.equal(rows[1].from,'2027-01-14')
+ assert.equal(rows[1].state,'now')
+ assert.equal(rows[0].amounts.feed_g,2)
+ assert.equal(rows[1].amounts,null)
+ assert.deepEqual(planRows(gh,{...p,profile_verified:false}),[])
+ assert.ok(planRows(gh,{...p,growth_day:91}).every(x=>x.state==='past'))
+})
+test('crop-specific observation focus',()=>{
+ const t=(s,e)=>e
+ assert.equal(cropFocus(' Merry Gold ','Custom',t),'marigold')
+ assert.match(cropFocus('Lettuce','Leafy',t),/leaf/)
+ assert.match(cropFocus('Beans','Vegetable',t),/pods/)
+})
