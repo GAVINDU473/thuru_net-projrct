@@ -22,6 +22,10 @@ class AudioTests(unittest.IsolatedAsyncioTestCase):
     async def test_transcript_only(self):
         self.assertEqual(await self.mock('ෆෑන් ඔන් කරන්න'),{'transcript':'ෆෑන් ඔන් කරන්න'})
 
+    async def test_mixed_and_english(self):
+        for text in ('Fan එක on කරන්න එපා', 'What is the temperature?'):
+            self.assertEqual(await self.mock(text), {'transcript': text})
+
     async def test_unclear(self):
         with self.assertRaises(HTTPException): await self.mock('[UNCLEAR]')
 

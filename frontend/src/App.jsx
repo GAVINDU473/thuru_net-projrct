@@ -182,10 +182,10 @@ export default function App() {
   const lastReading=useRef(null)
   const voiceSeq=useRef(0)
   const micRef=useRef(null)
-  const [micLang,setMicLang]=useState(()=>micLocale(localStorage.getItem("tn_mic_locale")))
+  const [micLang,setMicLang]=useState(()=>micLocale(localStorage.getItem("tn_voice_mode_v2")))
   const [alternatives,setAlternatives]=useState([])
   useEffect(()=>{
-    localStorage.setItem("tn_mic_locale",micLang)
+    localStorage.setItem("tn_voice_mode_v2",micLang)
     setAlternatives([])
   },[micLang])
   const [voiceHistory,setVoiceHistory]=useState([])
