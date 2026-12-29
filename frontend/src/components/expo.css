@@ -1,0 +1,28 @@
+.xp{display:grid;gap:16px;color:#10392f;grid-template-columns:minmax(0,1fr);line-height:1.5}
+.xp>section,.xp>details{border:1px solid #c8ddd4;border-radius:18px;background:white;padding:clamp(14px,2vw,24px);overflow-wrap:anywhere}
+.xp>.xp-intro{color:white;background:linear-gradient(115deg,#0b392f,#196c4c)}
+.xp-intro span{font-size:12px;letter-spacing:2px;color:#d4f8bd}
+.xp h2{font-size:clamp(22px,3vw,30px);font-weight:750}
+.xp h3{font-size:18px;font-weight:700;margin-right:auto}
+.xp p{font-size:14px;margin:8px 0}
+.xp-line{display:flex;flex-wrap:wrap;align-items:center;gap:9px;margin:10px 0}
+.xp :is(button,input,select){display:inline-flex;gap:6px;align-items:center;padding:8px 11px;background:#fff;border:1px solid #bad3c7;border-radius:10px;color:#10392f;max-width:100%;font-size:14px}
+.xp button,.xp summary,.xp a{cursor:pointer;font-weight:650}
+.xp button:hover,.xp button.xp-primary{background:#10644c;color:white}
+.xp a{text-decoration:underline;color:#13674a}
+.xp button:disabled{opacity:.55}
+.xp input[type=number]{width:98px}
+.xp-text{flex:1 1 295px;min-width:0}
+.xp-canvas{padding:15px;background:radial-gradient(#bfdacf 1px,transparent 1px) 0 0/16px 16px,#f1f7f3;border-radius:14px;margin-bottom:18px}
+.xp-canvas article{border-radius:14px;background:white;padding:4px 16px;border:1px solid #ccded5;margin-bottom:12px}
+.xp-canvas .xp-line:first-child{justify-content:space-between}
+.xp-node{background:#e6f3ec;border-left:3px solid #278568;border-radius:8px;padding:2px clamp(4px,1vw,14px)}
+.xp-node .xp-node{background:#ffffffaa}
+.xp pre{max-height:270px;background:#0e3027;color:#ecfff2;padding:14px;overflow:auto}
+.xp [role=alert]{color:#993e00;background:#fff1de;padding:12px}
+.xp-path{display:grid;grid-template-columns:1fr 1.7fr 1fr;gap:8px;text-align:center;align-items:center;margin:18px 0}
+.xp-path b,.xp-path p{background:#edf4f0;border-radius:12px;padding:14px 5px;font-size:14px}
+.xp-path .active{background:#125d48;color:white}
+@media(max-width:540px){.xp-canvas,.xp-canvas article{padding:6px}.xp-path{grid-template-columns:1fr}.xp-node{padding:2px 5px}}
+.xp-hop{font:600 12px monospace;padding:5px 8px;border-radius:6px;background:#d7f3e9;color:#0c5842}
+.xp-gap{background:#ffe9d2;color:#873c05}

@@ -18,6 +18,7 @@ async function req(path, opts = {}) {
 }
 
 export const api = {
+  expoDraft: (id,text)=>req(`/api/v1/greenhouses/${id}/expo/draft`,{method:"POST",body:JSON.stringify({text})}),
   getNetwork: id=>req(`/api/v1/greenhouses/${id}/network`),
   getLayout: id=>req(`/api/v1/greenhouses/${id}/layout`),
   saveLayout: (id,zones)=>req(`/api/v1/greenhouses/${id}/layout`,{method:"PUT",body:JSON.stringify({zones})}),

@@ -20,3 +20,7 @@ venv/
 
 .research-env/
 ThuruNet_Research_Windows.zip
+
+firmware/ExpoNode/.pio/
+firmware/ExpoNode/src/site.h
+ThuruNet_Expo_Windows.zip

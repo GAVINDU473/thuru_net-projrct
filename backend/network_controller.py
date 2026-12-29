@@ -1,6 +1,8 @@
-"""Single PLC application gateway. No raw network QoS/SDN switch claims.
+"""Single PLC application gateway. Optional DSCP marking with socket readback.
 Only server-configured endpoints, one serialized worker, no write retry.
 """
+import os
+import socket
 import heapq
 import itertools
 import json
@@ -14,6 +16,26 @@ from concurrent.futures import Future
 from datetime import datetime, timezone
 
 PRIORITY = {'heartbeat': 0, 'coil': 1, 'servo': 1, 'telemetry': 2}
+
+
+DSCP = {'heartbeat': 32, 'coil': 24, 'servo': 24, 'telemetry': 8}
+
+
+def mark_socket(client, op):
+    if os.getenv('TN_ENABLE_DSCP', '').lower() != 'true':
+        return None
+    try:
+        sock = client.socket
+        if sock is None:
+            # PyModbus 3.17 delegates synchronous calls to an asyncio transport.
+            transport = client._async_client.ctx.transport
+            sock = transport.get_extra_info("socket")
+        if sock.family != socket.AF_INET:
+            return None
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_TOS, DSCP[op] << 2)
+        return sock.getsockopt(socket.IPPROTO_IP, socket.IP_TOS) >> 2
+    except (AttributeError, OSError):
+        return None
 
 
 def encode_frame(seq, operation):
@@ -76,6 +98,7 @@ class NetworkController:
             op = decode_frame(frame)['operation']
             start = time.monotonic()
             result, endpoint, outcome = None, None, 'expired before dispatch'
+            self.marked = None
             if start - queued <= 5:
                 try:
                     result, endpoint, outcome = self._execute(op, address, value, queued + 5)
@@ -101,6 +124,7 @@ class NetworkController:
             try:
                 client = self.client_factory(endpoint, port=self.port, timeout=1.0, retries=0)
                 if not client.connect(): raise IOError('connect failed')
+                self.marked = mark_socket(client, op)
                 count = 5 if self.identity else 4
                 probe = self._checked(client.read_input_registers(address=0,count=count), 'registers', count)
                 if self.identity and probe.registers[4] != self.identity: raise IOError('PLC identity mismatch')
@@ -129,7 +153,7 @@ class NetworkController:
                 self.active, self.last_success, self.latency = endpoint, time.time(), elapsed
                 self.successes += 1
             else: self.failures += 1
-            row = {'timestamp':now,'seq':seq,'operation':op,'priority':PRIORITY[op], 'endpoint':endpoint, 'outcome':outcome,'latency_ms':elapsed,'queue_ms':wait}
+            row = {'dscp':getattr(self,'marked',None),'timestamp':now,'seq':seq,'operation':op,'priority':PRIORITY[op], 'endpoint':endpoint, 'outcome':outcome,'latency_ms':elapsed,'queue_ms':wait}
             self.events.insert(0,row)
             del self.events[100:]
         if self.db_path:

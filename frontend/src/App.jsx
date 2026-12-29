@@ -18,6 +18,7 @@ import BlockCodingIDE from "./components/BlockCodingIDE";
 import VisionZonePanel from "./components/VisionZonePanel";
 import DiseaseMapPanel from "./components/DiseaseMapPanel";
 import { ReportsPanel, CropPanel, VisionSchedule, NetworkPanel, Panel } from "./components/PortalPages";
+const Expo = React.lazy(()=>import("./components/Expo.jsx"));
 const DigitalTwin = React.lazy(()=>import("./components/DigitalTwin"));
 const ResearchAnalytics = React.lazy(()=>import("./components/ResearchAnalytics"));
 import "./portal.css";
@@ -358,10 +359,10 @@ export default function App() {
         <header className={`gn-header ${tab==="dashboard"?"gn-header-overview":""}`}>
           <div className="gn-topbar">
             <button className="gn-brand" onClick={()=>setTab("dashboard")}><Leaf size={23}/><span>ThurNet</span></button>
-            <WorkspaceNav {...{tab,setTab,t}}/>
+            {tab==="expo"?<button className="gn-add" onClick={()=>setTab("dashboard")}>← Full workspace</button>:<WorkspaceNav {...{tab,setTab,t}}/>}
             <div className="gn-top-actions"><Preferences {...{lang,setLang,theme,changeTheme,t}} inverse/><button className="gn-profile" onClick={()=>setTab("settings")} title={user.full_name||user.username} aria-label={t("ගිණුම","Account settings")}>{(user.full_name||user.username||"U").slice(0,1).toUpperCase()}</button><button className="gn-signout" onClick={logout} aria-label={t("ඉවත් වන්න","Sign out")} title={t("ඉවත් වන්න","Sign out")}><LogOut size={17}/></button></div>
           </div>
-          <div className="gn-workspace"><label className="gn-gh-picker"><span>{t("හරිතාගාරය","Greenhouse")}</span><select aria-label={t("හරිතාගාරය තෝරන්න","Select greenhouse")} value={gh?.id??""} onChange={e=>{setTel(null);setHist([]);setRules([]);setTasks([]);setTowers([]);setDiseaseAlerts([]);setVoiceRes(null);setGhId(Number(e.target.value));setTab("dashboard")}}>{ghs.map(g=><option key={g.id} value={g.id}>{g.name} · {g.crop}</option>)}</select></label><button className="gn-add" onClick={()=>setModal(true)}><Plus size={16}/>{t("එක් කරන්න","Add")}</button><span className="gn-connection"><span className={`gn-dot ${online?"on":""}`}/>{online?t("PLC සම්බන්ධයි","PLC online"):t("PLC සම්බන්ධ නැත","PLC offline")}</span></div>
+          <div className="gn-workspace"><label className="gn-gh-picker"><span>{t("හරිතාගාරය","Greenhouse")}</span><select aria-label={t("හරිතාගාරය තෝරන්න","Select greenhouse")} value={gh?.id??""} onChange={e=>{setTel(null);setHist([]);setRules([]);setTasks([]);setTowers([]);setDiseaseAlerts([]);setVoiceRes(null);setGhId(Number(e.target.value));setTab("dashboard")}}>{ghs.map(g=><option key={g.id} value={g.id}>{g.name} · {g.crop}</option>)}</select></label><button className="gn-add" onClick={()=>setModal(true)}><Plus size={16}/>{t("එක් කරන්න","Add")}</button>{tab!=="expo"&&<button className="gn-add" onClick={()=>setTab("expo")}>ICT Expo</button>}<span className="gn-connection"><span className={`gn-dot ${online?"on":""}`}/>{online?t("PLC සම්බන්ධයි","PLC online"):t("PLC සම්බන්ධ නැත","PLC offline")}</span></div>
           {tab === "dashboard" && <OverviewHero {...{gh,plan,tel,online,t}}/>}
         </header>
 
@@ -433,6 +434,7 @@ export default function App() {
             </>
           )}
 
+          {tab==="expo"&&gh&&<React.Suspense fallback={<p>Loading…</p>}><Expo key={gh.id} gh={gh} tel={tel} t={t}/></React.Suspense>}
           {tab === "voice" && <VoiceChat key={activeRef.current} {...{gh,t,lang,online,listening,startMic,micLang,setMicLang,alternatives}}
             history={voiceHistory.filter(x=>x.owner===activeRef.current)}
             reply={!voiceRes?.owner||voiceRes.owner===activeRef.current?voiceRes:null}

@@ -72,6 +72,10 @@ def smoke(folder):
         path=base+'/'+str(gh['id'])
         assert check(path+'/telemetry').json()['online'] is False
         check(path+'/telemetry/history')
+        draft=check(path+'/expo/draft','POST',json={'text':'If temperature is above 30 turn fan on'})
+        assert draft.json()['rules'][0]['threshold']==30
+        assert client.post(path+'/expo/draft',json={'text':'fan on'}).status_code==422
+        assert client.post(base+'/999999/expo/draft',json={'text':'fan on'}).status_code==404
         assert check(path+'/voice','POST',json={'transcript':'temperature'}).json()['available'] is False
         assert not check(path+'/network').json()['assigned']
         assert client.post(path+'/voice/transcribe',content=b'bad',headers={'Content-Type':'audio/wav'}).status_code==400

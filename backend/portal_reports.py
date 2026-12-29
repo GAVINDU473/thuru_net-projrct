@@ -19,6 +19,8 @@ class TradeEntry(BaseModel):
     note: str = Field(default='',max_length=300)
 
 def install_reports(app, db, owned, auth, planfn, forecastfn, rulesfn):
+    from .expo import install
+    install(app, owned, auth)
     def ensure(c):
         c.execute('CREATE TABLE IF NOT EXISTS stock_ledger(id INTEGER PRIMARY KEY, greenhouse_id INTEGER NOT NULL, timestamp TEXT NOT NULL, item TEXT NOT NULL, unit TEXT NOT NULL, delta REAL NOT NULL, note TEXT)')
         c.execute('CREATE TABLE IF NOT EXISTS trade_ledger(id INTEGER PRIMARY KEY, greenhouse_id INTEGER NOT NULL, timestamp TEXT NOT NULL, kind TEXT NOT NULL, item TEXT NOT NULL, quantity REAL, unit TEXT, amount_lkr REAL, note TEXT)')
