@@ -52,4 +52,10 @@ def reply(name, key, st, assigned):
                 parts.append(f'{FIELDS[k][i]} {value}{unit}')
             answer=' · '.join(parts)
         result['message_'+lang]=f'{name} — {answer}'
+    if key == 'temperature' and result['available']:
+        import math
+        value = st.get('temperature')
+        if type(value) not in (float, int) or not math.isfinite(value):
+            return reply(name, key, {'online': True}, assigned)
+        result['temperature_c'] = value
     return result

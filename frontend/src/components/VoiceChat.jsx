@@ -8,6 +8,8 @@ export default function VoiceChat({gh,t,lang,online,history,reply,review,confirm
  const log=useRef(null),speaker=useRef(null)
  const [reading,setReading]=useState(null)
  const [warning,warn]=useState('')
+ const language=item=>/[\u0D80-\u0DFF]/.test(item.text)?'si':/[a-z]/i.test(item.text)?'en':lang
+ const answer=item=>language(item)==='si'?item.message_si:item.message_en
  const synth=window.speechSynthesis
  const [cloudBusy,setCloudBusy]=useState(false)
  const disabled=cloudBusy||listening||reply?.pending
@@ -20,10 +22,10 @@ export default function VoiceChat({gh,t,lang,online,history,reply,review,confirm
  function read(item){
   stop()
   if(reading===item.seq)return
-  const code=lang==='en'?'en':'si'
+  const code=language(item)
   const voice=synth.getVoices().find(v=>v.localService&&v.lang.toLowerCase().startsWith(code))
   if(!voice)return warn(t('මෙම භාෂාව සඳහා උපාංගයේ හඬක් නැහැ.','No local voice for this language.'))
-  const u=new SpeechSynthesisUtterance(t(item.message_si,item.message_en))
+  const u=new SpeechSynthesisUtterance(answer(item))
   u.voice=voice;u.lang=voice.lang
   u.onend=u.onerror=()=>{if(speaker.current===u){speaker.current=null;setReading(null)}}
   speaker.current=u;setReading(item.seq);synth.speak(u)
@@ -40,7 +42,7 @@ export default function VoiceChat({gh,t,lang,online,history,reply,review,confirm
     <div className="vc-user">{item.text}</div>
     <article className={item.ok?'':'vc-note'}>
      <small>ThuruNet · {new Date(item.time).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}</small>
-     <p>{t(item.message_si,item.message_en)}</p>
+     <p>{answer(item)}</p>
      {item.drafts?.map(r=><div className="vc-rule" key={r.operator}>IF °C {r.operator} {r.threshold} → FAN {r.action}</div>)}
      {synth&&<button disabled={disabled} onClick={()=>read(item)}><Volume2 size={15}/>{reading===item.seq?t('නවත්වන්න','Stop'):t('අසන්න','Read aloud')}</button>}
     </article>
@@ -55,6 +57,7 @@ export default function VoiceChat({gh,t,lang,online,history,reply,review,confirm
   <div className="vc-controls">
    {[[Thermometer,'Temperature','උෂ්ණත්වය'],[Sun,'Light level','ආලෝකය'],[Fan,'Fan status','පංකාව'],[Droplets,'Water level','ජල මට්ටම']].map(([Icon,q,si])=>
     <button key={q} disabled={disabled} onClick={()=>run(q)}><Icon size={16}/>{t(si,q)}</button>)}
+   {reply?.topic==='temperature'&&<button disabled={disabled} onClick={()=>run(t('ඒක වැඩිද','Is that high?'))}>{t('ඒක වැඩිද?','Is that high?')}</button>}
    {reply?.topic&&<button disabled={disabled} onClick={()=>run('Check again')}>{t('ආයෙත් බලන්න','Check again')}</button>}
   </div>
   <div className="vc-compose">

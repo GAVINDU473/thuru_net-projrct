@@ -1,7 +1,7 @@
 import {micLocale,speechChoices} from "./components/speechInput.mjs"
 import VoiceChat from "./components/VoiceChat.jsx"
 import {activeReview,appendTurn} from "./components/voiceThread.mjs"
-import {followup} from './components/statusFollowup.mjs'
+import {compareReading,followup} from './components/statusFollowup.mjs'
 import React, { useCallback, useEffect, useState, useRef } from "react";
 import {
   Leaf, LayoutDashboard, BarChart3, Sliders, ClipboardList, Plus, LogOut,
@@ -225,9 +225,10 @@ export default function App() {
       return
     }
     setVoiceRes({pending:true,message_en:"Checking…",message_si:"පරීක්ෂා කරමින්…"})
-    const res=await api.sendVoice(gh.id,question)
+    const comparing=question==='compare current temperature with crop maximum'
+    const res=await api.sendVoice(gh.id,comparing?'temperature':question)
     if(key!==activeRef.current||seq!==voiceSeq.current)return
-    const data=res.ok?res.data:{ok:false,message_si:res.error,message_en:res.error}
+    const data=res.ok?(comparing?compareReading(res.data,gh.climate_plan):res.data):{ok:false,message_si:res.error,message_en:res.error}
     if(data.topic)lastReading.current={owner:key,topic:data.topic}
     setVoiceRes({...data,owner:key,seq})
     setVoiceTxt("")
