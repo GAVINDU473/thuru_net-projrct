@@ -17,7 +17,8 @@ import { api } from "./services/api";
 import BlockCodingIDE from "./components/BlockCodingIDE";
 import VisionZonePanel from "./components/VisionZonePanel";
 import DiseaseMapPanel from "./components/DiseaseMapPanel";
-import { ReportsPanel, CropPanel, VisionSchedule, NetworkPanel, Panel } from "./components/PortalPages";
+import { ReportsPanel, VisionSchedule, NetworkPanel, Panel } from "./components/PortalPages";
+const CropViews = React.lazy(()=>import("./components/CropViews.jsx"))
 const Expo = React.lazy(()=>import("./components/Expo.jsx"));
 const DigitalTwin = React.lazy(()=>import("./components/DigitalTwin"));
 const ResearchAnalytics = React.lazy(()=>import("./components/ResearchAnalytics"));
@@ -443,7 +444,9 @@ export default function App() {
             txt={voiceTxt} edit={editVoice} run={runVoice}
             clear={()=>{editVoice("");lastReading.current=null;setVoiceHistory([])}}/>}
           {tab === "blocks" && <><Panel title="Block Studio" subtitle="Validated temperature/fan rules can execute when live hardware and Auto-Pilot are enabled. Other saved rules are advisory until commissioned."/><BlockCodingIDE key={gh?.id} voiceDrafts={voiceRes?.owner===activeRef.current?voiceRes?.drafts:null} greenhouse={gh} rules={rules} onRulesChanged={syncGh} liveTemp={tel?.temperature} lang={lang} t={t}/></>}
-          {["crop","growth","fertigation"].includes(tab) && <CropPanel gh={gh} plan={plan} mode={tab}/>}
+          {["crop","growth","fertigation"].includes(tab) && <React.Suspense fallback={<p>Loading…</p>}>
+            <CropViews key={JSON.stringify([user.username,gh?.id,gh?.crop,gh?.planted_date,tab])} gh={gh} tel={tel} mode={tab} user={user.username} t={t}/>
+          </React.Suspense>}
           {["reports","inventory","trading"].includes(tab) && gh && <ReportsPanel key={gh.id+tab} gh={gh} initial={tab==="inventory"?"Inventory":tab==="trading"?"Trading & Finance":"Harvest"}/>}
           {tab === "twin" && <React.Suspense fallback={<p>Loading…</p>}><DigitalTwin key={gh?.id} gh={gh} plan={plan} t={t}/></React.Suspense>}
           {tab === "research" && <React.Suspense fallback={<p>Loading…</p>}><ResearchAnalytics key={gh?.id} ghId={gh?.id} t={t}/></React.Suspense>}
