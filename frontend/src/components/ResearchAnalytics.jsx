@@ -1,3 +1,4 @@
+import {VoiceStudy,SensorStudy} from './FieldStudy.jsx'
 import NetworkStudy from './NetworkStudy.jsx'
 import ModelComparison from './ModelComparison'
 import React,{useState} from 'react'
@@ -68,6 +69,8 @@ export default function ResearchAnalytics({t,ghId}){
       <p>Lower error is better. Overlapping forecasts are correlated. The demo limit is illustrative.</p>
     </section>
     <ModelComparison t={t}/>
+    <VoiceStudy ghId={ghId} t={t}/>
+    <SensorStudy ghId={ghId}/>
     <NetworkStudy ghId={ghId} t={t}/>
     {!!history.length&&<section><h3>Previous runs · cleared when leaving this tab</h3>{history.map((h,i)=><p key={i}>{h.source} · {h.limit} °C · {h.n} forecasts · Trend MAE {h.mae.toFixed(3)} °C</p>)}</section>}
   </div>

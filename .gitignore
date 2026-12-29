@@ -17,3 +17,6 @@ dist/
 *.key
 venv/
 *.pyc
+
+.research-env/
+ThuruNet_Research_Windows.zip

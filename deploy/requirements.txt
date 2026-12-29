@@ -1,0 +1,14 @@
+fastapi==0.141.1
+uvicorn==0.52.1
+pydantic==2.13.4
+python-dotenv==1.2.2
+python-multipart==0.0.32
+pymodbus==3.17.0
+pandas==2.2.3
+numpy==2.3.5
+scikit-learn==1.8.0
+joblib==1.5.3
+opencv-python-headless==5.1.0.95
+requests==2.34.2
+httpx==0.28.1
+pillow==13.0.0

@@ -11,7 +11,7 @@ function release(job){
   if(job.url)URL.revokeObjectURL(job.url)
 }
 
-export default function GeminiMic({ghId,blocked,busy,prepare,edit,t}){
+export default function GeminiMic({ghId,blocked,busy,prepare,edit,t,onFailure}){
   const ref=useRef(null)
   const [phase,set]=useState('idle')
   const [message,note]=useState('')
@@ -72,11 +72,12 @@ export default function GeminiMic({ghId,blocked,busy,prepare,edit,t}){
       })
       const data=await response.json()
       if(ref.current!==job)return
-      if(!response.ok)return reset(typeof data.detail==='string'?data.detail:'HTTP '+response.status)
+      if(!response.ok){onFailure?.('HTTP '+response.status);return reset(typeof data.detail==='string'?data.detail:'HTTP '+response.status)}
       if(typeof data.transcript!=='string'||!data.transcript.trim())throw Error()
       edit(data.transcript)
       reset(t('යැවීමට පෙර වචන සහ අංක පරීක්ෂා කරන්න','Review words and numbers before pressing Send'))
     }catch{
+      if(ref.current===job)onFailure?.('decode or network')
       if(ref.current===job)reset(t('හඬ හඳුනාගත නොහැක. නැවත උත්සාහ කරන්න.','Could not transcribe. Try a new clip or use Speak.'))
     }
   }

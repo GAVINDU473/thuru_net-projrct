@@ -1,3 +1,4 @@
+import {nextFailure} from './studyMetrics.mjs'
 import React,{useState} from 'react'
 import {BarChart,Bar,CartesianGrid,XAxis,YAxis,ResponsiveContainer,Tooltip,Legend,Cell} from 'recharts'
 import {api} from '../services/api'
@@ -26,6 +27,7 @@ export default function NetworkStudy({ghId,t}){
  }
  const {events,ack,paths,gaps,pending,switches}=study(data||{events:[]},filter)
  const n=events.length
+ const forecast=nextFailure(events)
  return <section>
   <h3>{t('ජාල කාර්යසාධනය','Network performance')} · {synthetic?'Synthetic demo':data?'Gateway history':'No snapshot'}</h3>
   <div className="lab-tools">
@@ -37,6 +39,10 @@ export default function NetworkStudy({ghId,t}){
    {n>0&&<a download={synthetic?'demo-network.csv':'gateway-network.csv'} href={'data:text/csv;charset=utf-8,'+encodeURIComponent(exportStudy(events,synthetic))}>↓ Network CSV</a>}
   </div>
   <p role="status">{note}</p>
+  {forecast&&<article><h3>Maintenance check · {synthetic?"simulated":"stored history"}</h3>
+    <b>{Math.round(100*forecast.risk)}% estimated chance of no acknowledgement on the next operation</b>
+    <p>Smoothed frequency from 8 operations · rolling Brier score {forecast.brier?.toFixed(3)??"pending"} · {forecast.n} predictions. Lower scores are better.</p>
+    <p>{forecast.risk>=0.3?"Review recent gateway errors and link quality. ":""}Exploratory estimate only. It cannot diagnose hardware failure.</p></article>}
   {n===0?<p>No matching operations.</p>:<>
    <p>{events[0].time} → {events.at(-1).time}</p>
    <div className="lab-stats">

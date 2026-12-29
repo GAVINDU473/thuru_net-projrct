@@ -28,7 +28,7 @@ def check_wav(raw):
 
 async def transcribe(raw,client):
     check_wav(raw)
-    key=os.getenv('GEMINI_API_KEY','').strip()
+    key=os.getenv('TN_AUDIO_KEY',os.getenv('GEMINI_API_KEY','')).strip()
     model=os.getenv('GEMINI_MODEL','').strip().removeprefix('models/')
     if not key or not re.fullmatch(r'gemini-[a-zA-Z0-9._-]+',model):
         raise HTTPException(503,'Check backend Gemini configuration.')

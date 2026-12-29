@@ -1,4 +1,4 @@
-export const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://localhost:8000";
+export const API_BASE = import.meta.env.VITE_API_BASE_URL === "same-origin" ? window.location.origin : (import.meta.env.VITE_API_BASE_URL || "http://localhost:8000");
 
 async function req(path, opts = {}) {
   const token = localStorage.getItem("thurunet_token");
@@ -13,7 +13,7 @@ async function req(path, opts = {}) {
     const data = await r.json().catch(() => ({}));
     return r.ok ? { ok: true, status: r.status, data } : { ok: false, status: r.status, error: data.detail || `Error ${r.status}`, data };
   } catch {
-    return { ok: false, status: 0, error: "ThuruNet Backend (localhost:8000) සම්බන්ධ නැත." };
+    return { ok: false, status: 0, error: "ThuruNet Backend සම්බන්ධ නැත." };
   }
 }
 

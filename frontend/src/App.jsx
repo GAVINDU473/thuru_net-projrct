@@ -111,7 +111,7 @@ export default function App() {
 
   const loadInit = useCallback(async () => {
     if (!user) return;
-    const [cR, gR, vR] = await Promise.all([api.getCrops(), api.getGreenhouses(), api.getVisionZones(ghId)]);
+    const [cR, gR] = await Promise.all([api.getCrops(), api.getGreenhouses()]);
     if (gR.status === 401) return logout();
     if (cR.ok) setCrops(cR.data.crops || []);
     if (gR.ok) {
@@ -119,10 +119,6 @@ export default function App() {
       setGhs(l);
       if (l.length && !l.some((x) => x.id === ghId)) setGhId(l[0].id);
       if (!l.length) { setGhId(null); setTel(null); setRules([]); setHist([]); }
-    }
-    if (vR.ok) {
-      setTowers(vR.data.zones || []);
-      setDiseaseAlerts(vR.data.disease_alerts || []);
     }
     setGhLoaded(true);
   }, [user, ghId]);
@@ -295,7 +291,7 @@ export default function App() {
               {authErr&&<div role="alert" className="tn-auth-error">{authErr}</div>}
               {registering&&<label htmlFor="tn-name">{t("සම්පූර්ණ නම","Full name")}<input id="tn-name" required minLength={2} autoComplete="name" value={authForm.full_name} onChange={e=>setAuthForm({...authForm,full_name:e.target.value})} placeholder={t("ඔබගේ නම","Your full name")}/></label>}
               <label htmlFor="tn-username">{t("පරිශීලක නාමය","Username")}<input id="tn-username" required autoComplete="username" minLength={registering?3:undefined} value={authForm.username} onChange={e=>setAuthForm({...authForm,username:e.target.value})} placeholder={t("පරිශීලක නාමය ඇතුළත් කරන්න","Enter your username")}/></label>
-              <label htmlFor="tn-password">{t("මුරපදය","Password")}<div className="tn-password-wrap"><input id="tn-password" required type={showPassword?"text":"password"} autoComplete={registering?"new-password":"current-password"} minLength={registering?4:undefined} value={authForm.password} onChange={e=>setAuthForm({...authForm,password:e.target.value})} placeholder={t("මුරපදය ඇතුළත් කරන්න","Enter your password")}/><button type="button" aria-label={showPassword?t("මුරපදය සඟවන්න","Hide password"):t("මුරපදය පෙන්වන්න","Show password")} onClick={()=>setShowPassword(v=>!v)}>{showPassword?<EyeOff size={19}/>:<Eye size={19}/>}</button></div></label>
+              <label htmlFor="tn-password">{t("මුරපදය","Password")}<div className="tn-password-wrap"><input id="tn-password" required type={showPassword?"text":"password"} autoComplete={registering?"new-password":"current-password"} minLength={registering?8:undefined} value={authForm.password} onChange={e=>setAuthForm({...authForm,password:e.target.value})} placeholder={t("මුරපදය ඇතුළත් කරන්න","Enter your password")}/><button type="button" aria-label={showPassword?t("මුරපදය සඟවන්න","Hide password"):t("මුරපදය පෙන්වන්න","Show password")} onClick={()=>setShowPassword(v=>!v)}>{showPassword?<EyeOff size={19}/>:<Eye size={19}/>}</button></div></label>
               <button type="submit" className="tn-auth-submit" disabled={authBusy}>{authBusy?t("කරුණාකර රැඳී සිටින්න…","Signing in…"):registering?t("ගිණුම සාදන්න","Create account"):t("පිවිසෙන්න","Sign in")}<ArrowRight size={19}/></button>
             </form>
             <p className="tn-auth-alternate">{registering?t("දැනටමත් ගිණුමක් තිබේද?","Already have an account?"):t("ගිණුමක් නැද්ද?","Don't have an account?")} <button type="button" onClick={()=>{setAuthMode(registering?"login":"register");setAuthErr("");setShowPassword(false)}} disabled={authBusy}>{registering?t("පිවිසෙන්න","Sign in"):t("ලියාපදිංචි වන්න","Create account")}</button></p>
